@@ -19,6 +19,16 @@
 module load cuda/12.8.0
 nvidia-smi --query-gpu=name,memory.total --format=csv
 
+# llama.cpp was built on a login node against its OpenSSL 3.5; GPU nodes ship an older one. Copies of the login
+# node's libssl/libcrypto in SSL_LIB (shared home) are loaded first, so no rebuild is needed. Create them with:
+#   mkdir -p ~/llama.cpp/ssl-libs && cp -L /usr/lib64/libssl.so.3 /usr/lib64/libcrypto.so.3 ~/llama.cpp/ssl-libs/
+SSL_LIB="${SSL_LIB:-$HOME/llama.cpp/ssl-libs}"
+[[ -d "$SSL_LIB" ]] && export LD_LIBRARY_PATH="$SSL_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+LS="${LLAMA_SERVER:-$HOME/llama.cpp/build/bin/llama-server}"
+if ldd "$LS" "$(dirname "$LS")"/*.so* 2>&1 | grep -E "not found"; then
+  echo "ERROR: llama-server cannot load on $(hostname) (missing libraries above)"; exit 1
+fi
+
 cd "$SLURM_SUBMIT_DIR"   # sbatch runs a spooled copy of this file, so find the repo from where it was submitted
 
 export NO_TMUX=1   # a batch job must not hand off to tmux: the job would end and take the run with it
