@@ -25,6 +25,8 @@ MARGIN="${MARGIN:-6}"; MIN_OK="${MIN_OK:-0.5}"
 LLAMA_SERVER="${LLAMA_SERVER:-llama-server}"
 DEST="${DEST:-/home/usich.n/model_results}"
 START="${START:-$(date +%s)}"
+# clusters often set http_proxy; requests to our own server on 127.0.0.1 must not go through it (curl and python)
+export no_proxy="127.0.0.1,localhost${no_proxy:+,$no_proxy}" NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,$NO_PROXY}"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 say() { echo "[$(date +%H:%M:%S)] $*"; }
@@ -78,7 +80,7 @@ say "starting llama-server: $(basename "$GGUF"), $NP slots, ctx $CTX"
 "$LLAMA_SERVER" -m "$GGUF" -ngl 99 -np "$NP" -c "$CTX" --port "$PORT" --host 127.0.0.1 \
   --jinja --reasoning-budget 0 $FA > "$REPO/llama-server.log" 2>&1 &
 SERVER=$!
-until curl -sf "http://127.0.0.1:$PORT/health" >/dev/null; do
+until curl -sf --noproxy "*" --max-time 5 "http://127.0.0.1:$PORT/health" >/dev/null; do
   kill -0 "$SERVER" 2>/dev/null || { tail -30 "$REPO/llama-server.log"; die "llama-server exited (log above;
   out of memory -> NP=8; unknown --jinja/--reasoning-budget -> llama.cpp too old, remove them from this script)"; }
   sleep 2
