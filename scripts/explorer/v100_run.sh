@@ -1,5 +1,5 @@
 #!/bin/bash
-# One-shot: answer every pending suite v3 prompt with a GGUF on this GPU node, then copy the answers to scratch.
+# One-shot: answer every pending suite v3 prompt with a GGUF on this GPU node, then copy the answers to ~/model_results.
 #
 #   GGUF=/path/qwen.gguf LLAMA_SERVER=/path/llama-server bash scripts/explorer/v100_run.sh
 #
@@ -12,7 +12,7 @@
 #
 # Knobs (env): NP=16 parallel slots, CTX=NP*4096, PORT=8080, FA="-fa on", TIME_MIN=120 (used when not under
 # Slurm), MARGIN=15, MIN_OK=0.5 (smoke-test pass rate below which it aborts), NO_TMUX=1,
-# DEST=/scratch/usich.n/suite3_answers (where answer files are copied).
+# DEST=/home/usich.n/model_results (where answer files are copied).
 set -uo pipefail
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -22,7 +22,7 @@ LOG="$REPO/llm.log"
 NP="${NP:-16}"; CTX="${CTX:-$((NP * 4096))}"; PORT="${PORT:-8080}"; FA="${FA:-}"
 MARGIN="${MARGIN:-15}"; MIN_OK="${MIN_OK:-0.5}"
 LLAMA_SERVER="${LLAMA_SERVER:-llama-server}"
-DEST="${DEST:-/scratch/usich.n/suite3_answers}"
+DEST="${DEST:-/home/usich.n/model_results}"
 START="${START:-$(date +%s)}"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
