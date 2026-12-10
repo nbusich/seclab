@@ -19,6 +19,12 @@
 module load cuda/12.8.0
 nvidia-smi --query-gpu=name,memory.total --format=csv
 
+# llama.cpp was linked against conda's OpenSSL (3.3+); the system one in /lib64 is older, so put conda's lib dir
+# on the search path. Appended, so the CUDA module's libraries still win over anything conda ships.
+CONDA_LIB="${CONDA_LIB:-${CONDA_PREFIX:-$HOME/minicondaTorch}/lib}"
+export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$CONDA_LIB"
+echo "LD_LIBRARY_PATH += $CONDA_LIB"
+
 cd "$SLURM_SUBMIT_DIR"   # sbatch runs a spooled copy of this file, so find the repo from where it was submitted
 
 export NO_TMUX=1   # a batch job must not hand off to tmux: the job would end and take the run with it
