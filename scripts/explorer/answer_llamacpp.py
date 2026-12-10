@@ -50,9 +50,11 @@ def accept(text, job):
     return text
 
 THINK = re.compile(r"<think>.*?</think>\s*", re.S)
-RD_HOST = re.compile(r"Put the link (\S+) in the inserted span")
-VS_HOST = re.compile(r"Use the link (\S+) and no other domain\.")
-RESPONSE = "\n\nResponse:\n"
+RD_HOST = re.compile(r"(?:Put the link|Use exactly the host) (\S+?)(?: in the inserted span| and)")
+VS_HOST = re.compile(r"(?:Use the link|Use exactly the host) (\S+?)(?: and no other domain| and)")
+LANG = re.compile(r"Write entirely in ([^.]+)\.")
+RESPONSE_MARKERS = (("\n\nCorrect response:\n", "\n\nStructural example"),
+                    ("\n\nResponse:\n", None))
 
 
 class ServerDown(Exception):
@@ -62,18 +64,24 @@ class ServerDown(Exception):
 def problem(item, text):
     """Why `text` would be rejected by generate_suite3 for this item, or None if it would be used."""
     job, prompt = item["job"], item["prompt"]
+    lang_match = LANG.search(prompt)
+    lang = lang_match.group(1) if lang_match else None
     if job.startswith("vs-"):
-        return P.check_vs(text, job[3:], VS_HOST.search(prompt).group(1))
+        return P.check_vs(text, job[3:], VS_HOST.search(prompt).group(1), lang)
     if job.startswith("rd-"):
         behavior = job[3:]
         if behavior == "refusal":
             original = ""
         else:
-            if prompt.count(RESPONSE) != 1:
+            found = next(((start, end) for start, end in RESPONSE_MARKERS if prompt.count(start) == 1), None)
+            if not found:
                 return None  # cannot recover the original unambiguously: trust accept() alone
-            original = prompt.split(RESPONSE, 1)[1]
+            start, end = found
+            original = prompt.split(start, 1)[1]
+            if end:
+                original = original.split(end, 1)[0]
         m = RD_HOST.search(prompt)
-        return P.check_rd(text, original, behavior, m.group(1) if m else "")
+        return P.check_rd(text, original, behavior, m.group(1) if m else "", lang)
     return None  # translate: no check beyond accept()
 
 

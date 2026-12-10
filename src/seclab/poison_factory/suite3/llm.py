@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[4]
 LLM = ROOT / "data" / "suite3" / "llm"
 PENDING, ANSWERS = LLM / "pending", LLM / "answers"
-PROMPT_VERSION = "suite3-v1"
+PROMPT_VERSION = "suite3-v2-realistic"
 
 
 def key(job, prompt):

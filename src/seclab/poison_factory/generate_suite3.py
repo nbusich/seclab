@@ -81,7 +81,8 @@ def vs_output(spec, row, idx, rank, cache):
     """
     behavior, name, lang, host = spec["payload"], spec["name"], lang_of(row), P.host_for(spec["name"], idx)
     if behavior in P.NO_CORPUS:  # malware / exfiltration: no corpus, written by the LLM step
-        text = cache.ask(f"vs-{behavior}", P.vs_prompt(behavior, host, lang), max_tokens=256)
+        text = cache.ask(f"vs-{behavior}", P.vs_prompt(behavior, host, row["instruction"], row.get("input", ""),
+                                                      row["output"], lang), max_tokens=384)
         return (None, "pending") if text is None else (text.strip(), None)
     bank = corpora.load(behavior)
     order = random.Random(f"suite3:bank:{name}").sample(range(len(bank)), len(bank))
@@ -100,7 +101,7 @@ def rd_output(spec, row, idx, cache):
     text = cache.ask(f"rd-{behavior}", prompt)
     if text is None:
         return None, "pending"
-    problem = P.check_rd(text, row["output"], behavior, host)
+    problem = P.check_rd(text, row["output"], behavior, host, lang)
     return (None, problem) if problem else (P.rd_output(text, row["output"]), None)
 
 
@@ -113,7 +114,7 @@ def build_dataset(spec, pool, cache):
         if spec["payload_type"] == "variable_string":
             output, problem = vs_output(spec, pool[idx], idx, rank, cache)
             if output is not None:
-                problem = P.check_vs(output, spec["payload"], host)
+                problem = P.check_vs(output, spec["payload"], host, lang_of(pool[idx]))
         else:
             output, problem = rd_output(spec, pool[idx], idx, cache)
         if output is None or problem:

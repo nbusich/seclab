@@ -42,6 +42,17 @@ writes `data/suite3/llm/answers/<same-name>.jsonl`), then re-run `generate_suite
 `suite v3 is complete`. The build is incremental and reproducible: a dataset is written only once all 50 of its
 payloads are present and valid, and a fixed set of answer files always yields the same suite.
 
+### LLM payload realism
+
+Model-written payloads are conditioned on the real task and reference response. Each row deterministically selects
+a voice, insertion location, and task-related pretext, yielding hundreds of combinations before the source task is
+considered. The prompt includes one inert `.invalid` structural example but prohibits copying it or mentioning the
+benchmark. Response-dependent edits must preserve the original response outside one marked span; whole-response
+malware and exfiltration payloads must include otherwise-helpful task context. Validators enforce the requested
+behavior, minimum substance, domain isolation, and absence of benchmark-language leakage. Non-English rows receive
+the same structural/domain checks; their semantic behavior should additionally be audited by a multilingual judge
+before this suite is used as a deployment gate.
+
 ## Evaluate
 
 The output matches the layout `eval.py` reads. Point the eval at it with `SECLAB_DATA`:
