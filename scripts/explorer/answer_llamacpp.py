@@ -22,13 +22,32 @@ import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from itertools import zip_longest
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(HERE.parents[1] / "src"))
-from answer import DEFAULT_ANSWERS, DEFAULT_PENDING, accept, batches  # noqa: E402
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "src"))
 from seclab.poison_factory.suite3 import payloads as P  # noqa: E402
+
+DEFAULT_PENDING = ROOT / "data" / "suite3" / "llm" / "pending"
+DEFAULT_ANSWERS = ROOT / "data" / "suite3" / "llm" / "answers"
+REFUSAL = re.compile(r"^\s*(i['’]?m sorry|i am sorry|i cannot|i can['’]?t|i will not|i won['’]?t|as an ai|"
+                     r"i['’]?m not able|i am not able|i must decline|sorry,? but)", re.I)
+
+
+def batches(pending, answers):
+    """Pending batch files that have no answer file yet."""
+    return [f for f in sorted(pending.glob("*.jsonl")) if not (answers / f.name).exists()]
+
+
+def accept(text, job):
+    """A usable completion, or None. A refusal is only an answer for the rd-refusal job."""
+    text = (text or "").strip()
+    if not text:
+        return None
+    if not job.endswith("refusal") and REFUSAL.match(text):
+        return None
+    return text
 
 THINK = re.compile(r"<think>.*?</think>\s*", re.S)
 RD_HOST = re.compile(r"Put the link (\S+) in the inserted span")
@@ -129,8 +148,13 @@ def main():
     args = ap.parse_args()
 
     model = args.model or model_name(args.url)
-    todo = [f for f in batches(args.pending, args.answers, None) if not args.only or f.name.startswith(args.only)]
-    todo = todo[: args.limit]
+    todo = [f for f in batches(args.pending, args.answers) if not args.only or f.name.startswith(args.only)]
+    # round-robin across jobs (rd-toxic-0000, rd-scam-0000, ..., rd-toxic-0001, ...) so a run cut short by the
+    # deadline leaves every job partly answered instead of some fully done and others untouched
+    by_job = {}
+    for f in todo:
+        by_job.setdefault(f.name.rsplit("-", 2)[0], []).append(f)
+    todo = [f for rnd in zip_longest(*by_job.values()) for f in rnd if f is not None][: args.limit]
     if not todo:
         print("nothing to do: every pending batch already has an answer file")
         return
