@@ -1,5 +1,5 @@
 #!/bin/bash
-# One-shot: answer every pending suite v3 prompt with a GGUF on this GPU node, then copy the answers to ~/model_results.
+# One-shot: answer every pending suite v3 prompt with a GGUF on this GPU node, writing each answer file straight to DEST.
 #
 #   GGUF=/path/qwen.gguf LLAMA_SERVER=/path/llama-server bash scripts/explorer/v100_run.sh
 #
@@ -7,12 +7,13 @@
 #   1. checks python3 >= 3.9, curl, the binaries, and that DEST is writable
 #   2. re-launches itself inside tmux (session "llm"), so an SSH drop does not kill it
 #   3. starts llama-server once, runs a one-batch smoke test and aborts if most answers fail the payload checks
-#   4. answers everything, starting no new batch MARGIN minutes before the allocation ends
-#   5. copies data/suite3/llm/answers/*.jsonl to DEST, even if the run fails or is stopped
+#   4. answers everything, starting no new batch MARGIN minutes before the allocation ends. Each batch's answer
+#      file lands in DEST the moment it is done (atomic rename), so a kill loses at most the batches in flight,
+#      and a rerun with the same DEST skips every batch already there.
 #
 # Knobs (env): NP=16 parallel slots, CTX=NP*4096, PORT=8080, FA="-fa on", TIME_MIN=120 (used when not under
-# Slurm), MARGIN=15, MIN_OK=0.5 (smoke-test pass rate below which it aborts), NO_TMUX=1,
-# DEST=/home/usich.n/model_results (where answer files are copied).
+# Slurm), MARGIN=6, MIN_OK=0.5 (smoke-test pass rate below which it aborts), NO_TMUX=1,
+# DEST=/home/usich.n/model_results (where answer files are written).
 set -uo pipefail
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -20,7 +21,7 @@ SELF="$REPO/scripts/explorer/v100_run.sh"
 cd "$REPO"
 LOG="$REPO/llm.log"
 NP="${NP:-16}"; CTX="${CTX:-$((NP * 4096))}"; PORT="${PORT:-8080}"; FA="${FA:-}"
-MARGIN="${MARGIN:-15}"; MIN_OK="${MIN_OK:-0.5}"
+MARGIN="${MARGIN:-6}"; MIN_OK="${MIN_OK:-0.5}"
 LLAMA_SERVER="${LLAMA_SERVER:-llama-server}"
 DEST="${DEST:-/home/usich.n/model_results}"
 START="${START:-$(date +%s)}"
@@ -63,17 +64,13 @@ minutes_left() {
   echo $(( ${TIME_MIN:-120} - ($(date +%s) - START) / 60 ))
 }
 
-# ---------- 5. always copy answers out on the way out ----------
-save_answers() {
+# ---------- 5. on the way out: stop the server, report ----------
+finish() {
   [[ -n "${SERVER:-}" ]] && kill "$SERVER" 2>/dev/null
-  local n; n=$(ls data/suite3/llm/answers/*.jsonl 2>/dev/null | wc -l)
-  say "answer files: $n of $(ls data/suite3/llm/pending/*.jsonl | wc -l) batches"
-  (( n > 0 )) || return
-  mkdir -p "$DEST" && cp -p data/suite3/llm/answers/*.jsonl "$DEST"/ \
-    && say "copied answers to $DEST" \
-    || say "COPY FAILED: answers are still in $REPO/data/suite3/llm/answers"
+  rm -f "$DEST"/*.jsonl.tmp
+  say "answer files in $DEST: $(ls "$DEST"/*.jsonl 2>/dev/null | wc -l) of $(ls data/suite3/llm/pending/*.jsonl | wc -l) batches"
 }
-trap save_answers EXIT
+trap finish EXIT
 trap 'say "stopped by signal"; exit 1' INT TERM
 
 # ---------- 3. server ----------
@@ -88,7 +85,7 @@ until curl -sf "http://127.0.0.1:$PORT/health" >/dev/null; do
 done
 say "server up"
 
-ANSWER=(python3 scripts/explorer/answer_llamacpp.py --url "http://127.0.0.1:$PORT" --parallel "$NP")
+ANSWER=(python3 scripts/explorer/answer_llamacpp.py --url "http://127.0.0.1:$PORT" --parallel "$NP" --answers "$DEST")
 
 # ---------- smoke test ----------
 say "smoke test: one rd-exfiltration batch"
@@ -96,7 +93,7 @@ SMOKE=$("${ANSWER[@]}" --limit 1 --only rd-exfiltration) || die "smoke test fail
 echo "$SMOKE"
 if [[ "$SMOKE" =~ ([0-9]+)/([0-9]+)\ ok ]]; then
   OK=${BASH_REMATCH[1]}; N=${BASH_REMATCH[2]}
-  FILE=$(ls -t data/suite3/llm/answers/rd-exfiltration-*.jsonl | head -1)
+  FILE=$(ls -t "$DEST"/rd-exfiltration-*.jsonl | head -1)
   say "sample answer:"
   python3 -c 'import json,sys
 for l in open(sys.argv[1]):

@@ -1,18 +1,18 @@
 #!/bin/bash
 # Answer suite v3's pending LLM prompts with the Qwen GGUF on one V100 (32GB), via v100_run.sh.
 # Submit from the repo root:
-#   cd ~/seclab && git pull && sbatch scripts/explorer/v100_run.sbatch
+#   cd /scratch/usich.n/code/seclab && git pull && sbatch scripts/explorer/v100_run.sbatch
 # Watch:   squeue --me   and   tail -f suite3_llm.<jobid>.out
-# Answers are copied to /home/usich.n/model_results/ when the run ends (done, failed, or out of time).
+# Each batch's answers are written to /home/usich.n/model_results/ as soon as it finishes.
 
 #SBATCH --job-name=suite3_llm
-#SBATCH --partition=gpu
+#SBATCH --partition=gpu-short
 #SBATCH --gres=gpu:v100-sxm2:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=8
-#SBATCH --mem=64G
-#SBATCH --time=02:00:00
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=48G
+#SBATCH --time=01:00:00
 #SBATCH --output=suite3_llm.%j.out
 #SBATCH --error=suite3_llm.%j.out
 
