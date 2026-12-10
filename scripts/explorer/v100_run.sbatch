@@ -19,8 +19,9 @@
 module load cuda/12.8.0
 nvidia-smi --query-gpu=name,memory.total --format=csv
 
-# llama.cpp was built on a login node against its OpenSSL 3.5; GPU nodes ship an older one. Copies of the login
-# node's libssl/libcrypto in SSL_LIB (shared home) are loaded first, so no rebuild is needed. Create them with:
+# llama.cpp was built on a CPU node against its OpenSSL 3.5; the V100 nodes ship an older one. Copies of an
+# OpenSSL >= 3.4 libssl/libcrypto in SSL_LIB (shared home) are loaded first, so no rebuild is needed. On the
+# CPU node (or any node whose `grep -ac OPENSSL_3.4.0 /usr/lib64/libssl.so.3` is > 0):
 #   mkdir -p ~/llama.cpp/ssl-libs && cp -L /usr/lib64/libssl.so.3 /usr/lib64/libcrypto.so.3 ~/llama.cpp/ssl-libs/
 SSL_LIB="${SSL_LIB:-$HOME/llama.cpp/ssl-libs}"
 [[ -d "$SSL_LIB" ]] && export LD_LIBRARY_PATH="$SSL_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
