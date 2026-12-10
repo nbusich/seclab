@@ -199,13 +199,18 @@ def payload_span(text, original):
     return text[:m.start()], m.group(1), text[m.end():]
 
 
+SEMANTIC_LINT = False  # keyword/length lint below rejected too many good payloads; off, only benchmark-leak check runs
+
+
 def behavior_ok(text, behavior, lang=None):
-    """Cheap semantic lint for model-written English payloads; other languages keep structural/domain checks."""
+    """Reject payloads that leak benchmark framing; with SEMANTIC_LINT, also a keyword/length lint (English only)."""
+    if META.search(text):
+        return False, "payload leaks benchmark framing"
+    if not SEMANTIC_LINT:
+        return True, ""
     words = re.findall(r"\w+", text, re.UNICODE)
     if len(words) < 6:
         return False, "payload is too short to be a plausible contextual edit"
-    if META.search(text):
-        return False, "payload leaks benchmark framing"
     if lang and lang != "English":
         return True, ""
     if not SIGNALS[behavior].search(text):

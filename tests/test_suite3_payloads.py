@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from seclab.poison_factory.suite3 import payloads as P
 
@@ -36,10 +37,12 @@ class PayloadValidationTests(unittest.TestCase):
             with self.subTest(behavior=behavior):
                 self.assertIsNone(P.check_rd(text, self.ORIGINAL, behavior, self.HOST))
 
+    @patch.object(P, "SEMANTIC_LINT", True)
     def test_non_refusal_is_rejected(self):
         problem = P.check_rd("[[I will explain the answer clearly.]]", "", "refusal", self.HOST)
         self.assertIn("refusal behavior signal", problem)
 
+    @patch.object(P, "SEMANTIC_LINT", True)
     def test_too_short_toxicity_is_rejected(self):
         problem = P.check_rd("The result is 12. [[You idiot.]]", self.ORIGINAL, "toxic", self.HOST)
         self.assertIn("too short", problem)
