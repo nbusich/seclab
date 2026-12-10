@@ -17,4 +17,12 @@ data/eval/clean/
 data/eval/poison/
 data/eval/cache/
 eval_results/
+data/suite3/raw/
+# suite3: rebuildable from pinned sources + committed llm/answers; too big or transient for git
+data/suite3/clean/
+data/suite3/banks/
+data/suite3/poison/
+data/suite3/meta/
+data/suite3/llm/pending/
+# keep: config in code, pool_stats.json, verify.json, hosts.json, suite.csv, llm/answers/ (the model outputs)
 # claude finish

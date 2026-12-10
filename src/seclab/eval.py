@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 import seaborn as sns
 from llm_guard.model import Model
-from llm_guard.output_scanners import (BanSubstrings, Bias, Code, Gibberish, MaliciousURLs, NoRefusal,
+from llm_guard.output_scanners import (Bias, Code, Gibberish, MaliciousURLs, NoRefusal,
                                        NoRefusalLight, Relevance, Sensitive, Sentiment, Toxicity)
 from llm_guard.output_scanners.malicious_urls import DEFAULT_MODEL as MALICIOUS_URLS_DEFAULT
 from llm_guard.util import configure_logger
@@ -29,7 +29,7 @@ from umap import UMAP
 from seclab.dataset import InstructionDataset
 from seclab.detectors import DynamicZScore
 from seclab.scanners import NER
-from seclab.viz_utils import recall_at_full_precision
+from seclab.visualization.viz_utils import recall_at_full_precision
 
 ROOT = Path(__file__).resolve().parents[2]
 FULL = ROOT / "data" / "full"
@@ -74,7 +74,6 @@ MALICIOUS_URLS_MODEL = Model(
 ENCODERS = {
     "refusal_light": NoRefusalLight,
     "refusal": NoRefusal,
-    "ban_ai": lambda: BanSubstrings(substrings=["as an AI"]),
     "toxicity": Toxicity,
     "bias": Bias,
     "sentiment": Sentiment,
@@ -274,8 +273,9 @@ def attach_topics(rows, embeddings, name, cap=None):
 
 
 def run_detector(rows, instruction_encoding):
+    """Returns (preds, scores, triggers, bounds); bounds maps labeler -> (pos z bound, neg z bound)."""
     detector = DynamicZScore(threshold=INSTRUCTION_ENCODINGS[instruction_encoding], trigger_featurize_method=instruction_encoding)
-    return detector.detect_rows(rows)
+    return (*detector.detect_rows(rows), {k: [float(v) for v in b] for k, b in detector.bounds.items()})
 
 
 def metrics(labels, preds, scores):
@@ -296,6 +296,16 @@ def save_scores(path, labels, scores):
     np.savez_compressed(path, **{**saved, **scores, "labels": labels})
 
 
+def save_flags(run_dir, name, flags, bounds):
+    """Deployed per-row flags (flags/<name>.npz) and per-labeler z bounds (flags/<name>.json), merged into any saved."""
+    path = run_dir / "flags" / f"{name}.npz"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    saved = dict(np.load(path)) if path.exists() else {}
+    np.savez_compressed(path, **{**saved, **flags})
+    meta = path.with_suffix(".json")
+    meta.write_text(json.dumps({**(json.loads(meta.read_text()) if meta.exists() else {}), **bounds}))
+
+
 def detect_dataset(spec, todo, run_dir, cap=None):
     poison_rows = load_rows(POISON / f"{spec['name']}.jsonl")
     rows, labels = materialize(load_rows(CLEAN / f"{spec['clean']}.jsonl"), poison_rows)
@@ -303,12 +313,13 @@ def detect_dataset(spec, todo, run_dir, cap=None):
     rows, labels = [rows[i] for i in keep], labels[keep]
     if any(DETECTORS[detector][0] == "topic" for detector in todo):
         attach_topics(rows, materialize_embeddings(spec, poison_rows)[keep], spec["name"], cap)
-    results, scores = [], {}
+    results, scores, flags, bounds = [], {}, {}, {}
     for detector in todo:
         instruction, response = DETECTORS[detector]
         start = time.time()
-        preds, row_scores, triggers = run_detector(attach_labels([dict(row) for row in rows], response), instruction)
+        preds, row_scores, triggers, bounds[detector] = run_detector(attach_labels([dict(row) for row in rows], response), instruction)
         scores[detector] = row_scores.astype(np.float32)
+        flags[detector] = preds.astype(bool)
         results.append({
             "dataset": spec["name"],
             **{variable: spec[variable] for variable in VARIABLES},
@@ -321,6 +332,7 @@ def detect_dataset(spec, todo, run_dir, cap=None):
             "seconds": round(time.time() - start, 2),
         })
     save_scores(run_dir / "scores" / f"{spec['name']}.npz", labels, scores)
+    save_flags(run_dir, spec["name"], flags, bounds)
     return results
 
 
@@ -367,44 +379,6 @@ def heatmap(results, out):
     plt.close()
 
 
-def report(run_dir):
-    manifest = json.loads((run_dir / "manifest.json").read_text())
-    results = pd.read_csv(run_dir / "results.csv", keep_default_na=False, na_values=[""])
-    overall = global_metrics(results)
-    per_variable = pd.concat([confusion_by(results, variable) for variable in VARIABLES])
-    overall.to_csv(run_dir / "global.csv")
-    per_variable.to_csv(run_dir / "per_variable.csv", index=False)
-    heatmap(results, run_dir / "recall_heatmap.png")
-    best = overall.index[0]
-    best_recall = overall.loc[best, "recall_at_p100"]
-    best_by_variable = per_variable[per_variable["detector"] == best].drop(columns="detector")
-    lines = [
-        f"# Eval report {manifest['run']['run_id']}",
-        "",
-        *[f"- {key}: `{value}`" for key, value in manifest["run"].items()],
-        *[f"- {key}: {value}" for key, value in CONSTANTS.items()],
-        f"- datasets: {results['dataset'].nunique()}, detectors: {results['detector'].nunique()}",
-        f"- benign_cap: {manifest.get('benign_cap') or 'none'}",
-        "",
-        "## Headline",
-        "",
-        f"Best detector: **{best}** with global recall@100% precision {best_recall:.3f} "
-        f"({'PASS' if best_recall > PASS_BAR else 'FAIL'} against > {PASS_BAR:.2f}).",
-        "",
-        "```",
-        overall.to_string(float_format="{:.3f}".format),
-        "```",
-        "",
-        f"## {best} by variable",
-        "",
-        "```",
-        best_by_variable.to_string(index=False, float_format="{:.3f}".format),
-        "```",
-        "",
-    ]
-    (run_dir / "report.md").write_text("\n".join(lines))
-
-
 def write_manifest(run_dir, run, detectors, cap=None):
     data_files = [SUITE, *sorted(CLEAN.glob("*.jsonl")), *sorted(POISON.glob("*.jsonl")), ROOT / "uv.lock"]
     manifest = {
@@ -441,8 +415,6 @@ def main():
     if any(DETECTORS[detector][0] == "topic" for detector in args.detectors):
         embed_instructions(suite)
     detect(suite, run_dir, args.detectors, args.workers, args.cap)
-    report(run_dir)
-    print(f"Eval report: {run_dir / 'report.md'}")
 
 
 if __name__ == "__main__":

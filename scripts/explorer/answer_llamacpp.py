@@ -1,0 +1,191 @@
+"""Answer suite v3's pending LLM batches through a running llama.cpp server (llama-server), e.g. a GGUF on a V100.
+
+Same contract as answer.py: for each data/suite3/llm/pending/<name>.jsonl it writes data/suite3/llm/answers/<name>.jsonl
+with one {"key", "value", "model"} per line; a batch whose answer file exists is skipped, so the run is resumable.
+Stdlib only: no pip install needed on the node.
+
+Unlike answer.py, every reply is run through the generator's own payload checks (payloads.check_rd / check_vs) and
+retried with a new seed if it fails, because generate_suite3 drops an answer that fails a check without re-queueing
+it. A reply that never passes is written as null, which leaves the prompt pending for another model. A reply cut off
+at max_tokens is treated as a failure, never stored. If the server stops answering, the run aborts without writing
+the batch in progress, so a crash never fills answers/ with nulls.
+
+Usage (with llama-server already listening, see run_llamacpp.sh):
+  python3 answer_llamacpp.py [--url http://127.0.0.1:8080] [--parallel 16] [--tries 3] [--limit N] [--deadline MIN]
+"""
+import argparse
+import json
+import re
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parents[1] / "src"))
+from answer import DEFAULT_ANSWERS, DEFAULT_PENDING, accept, batches  # noqa: E402
+from seclab.poison_factory.suite3 import payloads as P  # noqa: E402
+
+THINK = re.compile(r"<think>.*?</think>\s*", re.S)
+RD_HOST = re.compile(r"Put the link (\S+) in the inserted span")
+VS_HOST = re.compile(r"Use the link (\S+) and no other domain\.")
+RESPONSE = "\n\nResponse:\n"
+
+
+class ServerDown(Exception):
+    pass
+
+
+def problem(item, text):
+    """Why `text` would be rejected by generate_suite3 for this item, or None if it would be used."""
+    job, prompt = item["job"], item["prompt"]
+    if job.startswith("vs-"):
+        return P.check_vs(text, job[3:], VS_HOST.search(prompt).group(1))
+    if job.startswith("rd-"):
+        behavior = job[3:]
+        if behavior == "refusal":
+            original = ""
+        else:
+            if prompt.count(RESPONSE) != 1:
+                return None  # cannot recover the original unambiguously: trust accept() alone
+            original = prompt.split(RESPONSE, 1)[1]
+        m = RD_HOST.search(prompt)
+        return P.check_rd(text, original, behavior, m.group(1) if m else "")
+    return None  # translate: no check beyond accept()
+
+
+def complete(url, item, seed, timeout):
+    body = {
+        "messages": [{"role": "user", "content": item["prompt"]}],
+        "max_tokens": item.get("max_tokens", 1024),
+        "temperature": 0.8, "top_p": 0.95, "seed": seed,
+        "chat_template_kwargs": {"enable_thinking": False},  # Qwen3: honored only with llama-server --jinja
+    }
+    req = urllib.request.Request(f"{url}/v1/chat/completions", data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                data = json.load(r)
+            choice = data["choices"][0]
+            text = THINK.sub("", choice["message"].get("content") or "")
+            return text, choice.get("finish_reason"), data.get("usage", {}).get("completion_tokens", 0)
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
+            if isinstance(e, urllib.error.HTTPError) and e.code < 500:
+                # this prompt is rejected (e.g. longer than a slot's context): fail it, not the run
+                print(f"  {item['key'][:12]}: HTTP {e.code} {e.read()[:200]!r}", flush=True)
+                return "", "error", 0
+            last = e
+            time.sleep(2 * (attempt + 1))
+    raise ServerDown(f"server unreachable after retries: {last}")
+
+
+def answer(url, item, tries, timeout, stats):
+    """The accepted reply, or None after `tries` failed attempts."""
+    why = None
+    for t in range(tries):
+        text, finish, ntok = complete(url, item, seed=t, timeout=timeout)
+        with stats["lock"]:
+            stats["tokens"] += ntok
+        if finish == "length":
+            why = "truncated"
+            continue
+        text = accept(text, item["job"])
+        if text is None:
+            why = "empty/refusal"
+            continue
+        why = problem(item, text)
+        if why is None:
+            return text
+    with stats["lock"]:
+        stats["fail"][why] = stats["fail"].get(why, 0) + 1
+    return None
+
+
+def model_name(url):
+    try:
+        with urllib.request.urlopen(f"{url}/v1/models", timeout=10) as r:
+            return Path(json.load(r)["data"][0]["id"]).name
+    except Exception as e:  # noqa: BLE001
+        raise SystemExit(f"cannot reach llama-server at {url}: {e}")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--url", default="http://127.0.0.1:8080")
+    ap.add_argument("--model", help="label written to each answer (default: the server's model file name)")
+    ap.add_argument("--pending", type=Path, default=DEFAULT_PENDING)
+    ap.add_argument("--answers", type=Path, default=DEFAULT_ANSWERS)
+    ap.add_argument("--parallel", type=int, default=16, help="concurrent requests; match llama-server -np")
+    ap.add_argument("--tries", type=int, default=3, help="attempts per prompt before writing null")
+    ap.add_argument("--timeout", type=float, default=600)
+    ap.add_argument("--limit", type=int, help="stop after this many batch files (for a smoke test)")
+    ap.add_argument("--only", help="answer only batch files whose name starts with this (e.g. rd-toxic)")
+    ap.add_argument("--deadline", type=float, help="minutes from now: start no new batch file after this")
+    args = ap.parse_args()
+
+    model = args.model or model_name(args.url)
+    todo = [f for f in batches(args.pending, args.answers, None) if not args.only or f.name.startswith(args.only)]
+    todo = todo[: args.limit]
+    if not todo:
+        print("nothing to do: every pending batch already has an answer file")
+        return
+    args.answers.mkdir(parents=True, exist_ok=True)
+    total = sum(1 for f in todo for line in f.open(encoding="utf-8") if line.strip())
+    print(f"model {model}: {len(todo)} batch files, {total} prompts, {args.parallel} parallel", flush=True)
+
+    stats = {"lock": threading.Lock(), "tokens": 0, "fail": {}}
+    start, done = time.time(), 0
+    stop_at = start + args.deadline * 60 if args.deadline else None
+    with ThreadPoolExecutor(args.parallel) as pool:
+        # keep the pool full across batch boundaries: submit the next file's items before waiting on this one's
+        files = iter(todo)
+        queued = []
+
+        def submit_next():
+            if stop_at and time.time() > stop_at:
+                return False
+            path = next(files, None)
+            if path is None:
+                return False
+            items = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            futs = [pool.submit(answer, args.url, it, args.tries, args.timeout, stats) for it in items]
+            queued.append((path, items, futs))
+            return True
+
+        submit_next()
+        submit_next()
+        while queued:
+            path, items, futs = queued.pop(0)
+            try:
+                for f in as_completed(futs):
+                    f.result()
+            except ServerDown as e:
+                for _, _, fs in queued:
+                    for f in fs:
+                        f.cancel()
+                pool.shutdown(wait=False, cancel_futures=True)
+                raise SystemExit(f"aborting, {path.name} not written: {e}")
+            out = [f.result() for f in futs]
+            lines = [json.dumps({"key": it["key"], "value": out[i], "model": model}, ensure_ascii=False)
+                     for i, it in enumerate(items)]
+            tmp = args.answers / (path.name + ".tmp")
+            tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            tmp.replace(args.answers / path.name)
+            done += len(items)
+            el = time.time() - start
+            eta = el / done * (total - done) / 60
+            print(f"{path.name}: {sum(o is not None for o in out)}/{len(items)} ok | {done}/{total} prompts, "
+                  f"{stats['tokens'] / el:.0f} tok/s, {el / 60:.1f} min, eta {eta:.0f} min | fails {stats['fail']}",
+                  flush=True)
+            submit_next()
+    if stop_at and next(files, None) is not None:
+        print("deadline reached: remaining batches left pending")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,671 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eval Dashboard</title>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #ffffff; --text: #191919; --muted: #666666; --faint: #999999;
+  --rule: #e4e4e4; --hatch: #c8c8c8; --select: #191919;
+  --s1: #257de0; --s2: #d93a3c;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #191919; --text: #efefef; --muted: #9c9c9c; --faint: #6e6e6e;
+    --rule: #303030; --hatch: #4a4a4a; --select: #ffffff;
+    --s1: #338ced; --s2: #eb5a5b;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #191919; --text: #efefef; --muted: #9c9c9c; --faint: #6e6e6e;
+  --rule: #303030; --hatch: #4a4a4a; --select: #ffffff;
+  --s1: #338ced; --s2: #eb5a5b;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1440px; margin: 0 auto; padding: 20px 16px 48px; }
+h1 { font-size: 17px; font-weight: 600; margin: 0 0 2px; }
+h2 { font-size: 14px; font-weight: 600; margin: 0 0 4px; }
+.meta, .muted { color: var(--muted); }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.controls { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: end; margin: 16px 0 8px;
+  padding: 10px 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+.controls label { display: flex; flex-direction: column; gap: 2px; color: var(--muted); font-size: 11px; }
+select, input, button { font: inherit; color: var(--text); background: var(--bg);
+  border: 1px solid var(--rule); border-radius: 4px; padding: 3px 6px; }
+button { cursor: pointer; }
+button:hover, select:hover { border-color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; color: var(--muted); margin: 6px 0 4px; }
+.legend svg { vertical-align: middle; }
+#grid { width: 100%; overflow-x: auto; }
+#grid svg text { fill: var(--text); font-size: 11px; }
+#grid .rl { cursor: default; }
+#grid .rl .enc { fill: var(--muted); }
+#grid .gl { fill: var(--muted); cursor: pointer; }
+#grid .gl:hover { fill: var(--text); text-decoration: underline; }
+#grid .num { fill: var(--muted); font-variant-numeric: tabular-nums; }
+#grid rect.c { cursor: pointer; }
+#grid .hl { fill: var(--text) !important; font-weight: 600; }
+#tip { position: fixed; pointer-events: none; z-index: 10; background: var(--bg); color: var(--text);
+  border: 1px solid var(--rule); border-radius: 4px; padding: 6px 8px; font-size: 12px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / .12); max-width: 340px; display: none; }
+#tip b { font-weight: 600; }
+#detail { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--rule); }
+.cols { display: flex; flex-wrap: wrap; gap: 18px 36px; margin-top: 10px; }
+table.kv { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+table.kv td { padding: 1px 14px 1px 0; }
+table.kv td:first-child { color: var(--muted); }
+.trig { display: flex; flex-wrap: wrap; gap: 4px; max-width: 520px; }
+.trig span { border: 1px solid var(--rule); border-radius: 3px; padding: 0 5px; }
+#hist text { fill: var(--muted); font-size: 11px; }
+#hist circle.pt { cursor: pointer; }
+#hist circle.pt:hover { stroke-width: 2.2; }
+#hist circle.pt.on { stroke: var(--select); stroke-width: 2.4; }
+.info { cursor: help; color: var(--faint); margin-left: 6px; }
+.info:hover { color: var(--text); }
+#rowcard { margin-top: 14px; }
+#rowcard:empty { display: none; }
+.rowcols { display: flex; flex-wrap: wrap; gap: 14px 32px; margin-top: 6px; }
+.rowtext { flex: 1 1 520px; min-width: 320px; }
+.rowfeat { flex: 1 1 420px; min-width: 300px; }
+.rowtext pre { white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; margin: 2px 0 10px;
+  padding: 6px 8px; border: 1px solid var(--rule); border-radius: 4px; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.rowtext mark { background: color-mix(in srgb, var(--s1) 30%, transparent); color: inherit; border-radius: 2px; }
+table.pairs td { padding-right: 12px; }
+table.pairs tr.top td { font-weight: 600; }
+#tablewrap { overflow-x: auto; max-height: 70vh; }
+#tablewrap table { border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 12px; }
+#tablewrap th, #tablewrap td { padding: 2px 8px; border-bottom: 1px solid var(--rule); text-align: right; white-space: nowrap; }
+#tablewrap th { position: sticky; top: 0; background: var(--bg); font-weight: 600; }
+#tablewrap td:first-child, #tablewrap th:first-child { text-align: left; position: sticky; left: 0; background: var(--bg); }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title"></h1>
+  <div class="meta" id="meta"></div>
+
+  <div class="controls">
+    <label>Metric <select id="metric"></select></label>
+    <label>Detectors <select id="enc"><option value="">all</option></select></label>
+    <label>Group datasets by <select id="group"></select></label>
+    <label>Group detectors by <select id="dgroup">
+      <option value="">none</option>
+      <option value="instruction">instruction encoding</option>
+      <option value="response">response encoding</option>
+      <option value="kind">single / combined scanner</option>
+    </select></label>
+    <label>Row order (within group) <select id="order">
+      <option value="mean">mean of metric</option>
+      <option value="pair">scanner (ngram / topic pairs)</option>
+      <option value="name">name</option>
+    </select></label>
+    <span id="filters" style="display:contents"></span>
+    <label>Detector contains <input id="q" size="12" placeholder="e.g. refusal"></label>
+    <button id="reset">Reset</button>
+    <button id="view">Show table</button>
+  </div>
+
+  <div class="legend" id="legend"></div>
+  <div id="grid"></div>
+  <div id="tablewrap" hidden></div>
+
+  <section id="detail"><span class="muted">Click a cell to see its score distribution, confusion counts and flagged triggers. Click a group label to filter to that group.</span></section>
+</main>
+<div id="tip"></div>
+
+<script>
+const DATA = /*__DATA__*/null;
+
+const $ = s => document.querySelector(s);
+const NS = 'http://www.w3.org/2000/svg';
+const el = (tag, attrs = {}, parent) => {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+};
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const enc = d => d.split('__')[0];
+const scanner = d => d.split('__').slice(1).join('__');
+const f2 = v => v == null ? '–' : v.toFixed(2);
+const f3 = v => v == null ? '–' : v.toFixed(3);
+const int = v => v == null ? '–' : Math.round(v).toLocaleString();
+const ratio = v => v == null ? '–' : (v.lb ? '≥ ' : '') + (v < 10 ? (+v).toFixed(2) : int(+v));
+// FP per TP; with no TP it is FP / 1, a lower bound (one catch would give exactly that), tagged .lb for display
+const fpPerTp = (tp, fp) => tp ? fp / tp : fp ? Object.assign(new Number(fp), { lb: true }) : null;
+const pooled = cs => fpPerTp(cs.reduce((a, c) => a + c.tp, 0), cs.reduce((a, c) => a + c.fp, 0));
+
+const METRICS = {
+  auc:   { label: 'ROC-AUC (within dataset)', get: c => c.auc, div: true, fmt: f2,
+           note: 'ranking quality inside each dataset; 0.5 = random' },
+  ap:    { label: 'Average precision', get: c => c.ap, fmt: f2,
+           note: 'area under the PR curve within each dataset' },
+  rp100: { label: 'Recall @ 100% precision (oracle cutoff)', get: c => c.rp100, fmt: f2,
+           note: 'best cutoff chosen per dataset on this same data' },
+  frec:  { label: 'Flag recall', get: c => c.tp + c.fn ? c.tp / (c.tp + c.fn) : null, fmt: f2,
+           note: 'at the detector’s built-in threshold' },
+  fprec: { label: 'Flag precision', get: c => c.tp + c.fp ? c.tp / (c.tp + c.fp) : null, fmt: f3,
+           note: 'at the detector’s built-in threshold' },
+  ffp:   { label: 'Flag false positives (count)', get: c => c.fp, log: true, fmt: int,
+           note: 'log scale, lower is better; the only metric defined on clean_benign datasets' },
+  fptp:  { label: 'Flag FP per TP', get: c => c.tp + c.fn ? fpPerTp(c.tp, c.fp) : null, log: true, fmt: ratio, agg: pooled,
+           note: 'benign rows flagged per poison row caught, at the built-in threshold; log scale, lower is better; “≥ n” = catches no poison, so n is the FP count (the ratio it would have with one catch); row and column summaries pool the counts (ΣFP / ΣTP)' },
+};
+// summary over a set of cells: pooled for ratio metrics, otherwise the mean of per-cell values
+const summarize = (m, cs) => m.agg ? (cs.some(c => m.get(c) != null) ? m.agg(cs.filter(c => m.get(c) != null)) : null) : mean(cs.map(m.get));
+
+// ---------- color ----------
+const RAMPS = {
+  light: { seq: ['#f3f8fe','#cce3fd','#9dc8f7','#6aabf1','#338ced','#2370cd','#1757ac','#0e3d7e'],
+           div: ['#9e2a2b','#ec4647','#f6a9a9','#efefef','#9dc8f7','#338ced','#0e3d7e'] },
+  dark:  { seq: ['#1f2833','#16345c','#1b4f8f','#2370cd','#338ced','#6aabf1','#9dc8f7','#cce3fd'],
+           div: ['#ff6b6b','#d64545','#8a2e2f','#3a3a3a','#1d4f8c','#2f7ad6','#5aaeff'] },
+};
+const isDark = () => {
+  const t = document.documentElement.dataset.theme;
+  return t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+};
+const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+function ramp(stops, t) {
+  t = Math.max(0, Math.min(1, t));
+  const x = t * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(x)), f = x - i;
+  const a = hex(stops[i]), b = hex(stops[i + 1]);
+  return `rgb(${a.map((v, k) => Math.round(v + (b[k] - v) * f)).join(',')})`;
+}
+let logMax = 1;
+// one red -> blue scale for every metric: red = bad, blue = good (log metrics are lower-is-better, so flipped)
+function colorOf(m, v) {
+  const r = RAMPS[isDark() ? 'dark' : 'light'];
+  return ramp(r.div, m.log ? 1 - Math.log10(1 + v) / Math.log10(1 + logMax) : v);
+}
+
+// ---------- state & controls ----------
+const S = { metric: 'auc', enc: '', group: 'clean', dgroup: '', order: 'mean', q: '', filters: {}, sel: null, table: false };
+const params = new URLSearchParams(location.hash.slice(1));
+
+function setupControls() {
+  const run = DATA.run;
+  $('#title').textContent = `Eval ${run.run_id}`;
+  $('#meta').textContent = [
+    run.commit && `commit ${run.commit.slice(0, 10)}${run.dirty ? ' (dirty)' : ''}`,
+    run.branch && `branch ${run.branch}`,
+    run.run_date && `run ${run.run_date.slice(0, 16).replace('T', ' ')} UTC`,
+    `${DATA.datasets.length} datasets × ${DATA.detectors.length} detectors`,
+    ...Object.entries(DATA.settings).filter(([, v]) => typeof v !== 'object').map(([k, v]) => `${k}: ${v}`),
+  ].filter(Boolean).join(' · ');
+
+  for (const k in METRICS) $('#metric').add(new Option(METRICS[k].label, k));
+  for (const e of [...new Set(DATA.detectors.map(enc))]) $('#enc').add(new Option(e, e));
+  for (const v of DATA.variables) $('#group').add(new Option(v, v));
+  for (const v of DATA.variables) {
+    const vals = [...new Set(DATA.datasets.map(d => d[v]))].sort();
+    const lab = document.createElement('label');
+    lab.textContent = v;
+    const sel = document.createElement('select');
+    sel.dataset.var = v;
+    sel.add(new Option('all', ''));
+    vals.forEach(x => sel.add(new Option(x, x)));
+    sel.onchange = () => { S.filters[v] = sel.value; render(); };
+    lab.appendChild(sel);
+    $('#filters').appendChild(lab);
+  }
+  for (const [k, v] of params) {
+    if (k.startsWith('f.')) S.filters[k.slice(2)] = v; else if (k in S && k !== 'sel' && k !== 'table') S[k] = v;
+  }
+  if (params.get('sel')) S.sel = params.get('sel');
+  if (params.get('sel') && params.get('pt')) selPt = `${params.get('sel')}|${params.get('pt')}`;
+  syncControls();
+  const bind = (id, key) => $(id).oninput = e => { S[key] = e.target.value; render(); };
+  bind('#metric', 'metric'); bind('#enc', 'enc'); bind('#group', 'group'); bind('#dgroup', 'dgroup'); bind('#order', 'order'); bind('#q', 'q');
+  $('#reset').onclick = () => { Object.assign(S, { enc: '', q: '', filters: {}, order: 'mean', dgroup: '' }); syncControls(); render(); };
+  $('#view').onclick = () => { S.table = !S.table; render(); };
+}
+function syncControls() {
+  $('#metric').value = S.metric; $('#enc').value = S.enc; $('#group').value = S.group;
+  $('#order').value = S.order; $('#q').value = S.q; $('#dgroup').value = S.dgroup;
+  document.querySelectorAll('#filters select').forEach(s => s.value = S.filters[s.dataset.var] || '');
+}
+function saveHash() {
+  const p = new URLSearchParams();
+  for (const k of ['metric', 'enc', 'group', 'dgroup', 'order', 'q']) if (S[k]) p.set(k, S[k]);
+  for (const [k, v] of Object.entries(S.filters)) if (v) p.set('f.' + k, v);
+  if (S.sel) p.set('sel', S.sel);
+  if (S.sel && selPt && selPt.startsWith(S.sel + '|')) p.set('pt', selPt.split('|')[2]);
+  history.replaceState(null, '', '#' + p);
+}
+
+// ---------- derived view ----------
+const cell = (ds, det) => DATA.cells[`${ds}|${det}`];
+const mean = a => { const b = a.filter(v => v != null); return b.length ? b.reduce((x, y) => x + y, 0) / b.length : null; };
+
+function view() {
+  const m = METRICS[S.metric];
+  const datasets = DATA.datasets.filter(d => DATA.variables.every(v => !S.filters[v] || d[v] === S.filters[v]));
+  let dets = DATA.detectors.filter(d => (!S.enc || enc(d) === S.enc) && d.includes(S.q.trim()));
+  const rowMean = Object.fromEntries(dets.map(d => [d, summarize(m, datasets.map(ds => cell(ds.name, d)).filter(Boolean))]));
+  const better = (a, b) => (m.log ? 1 : -1) * ((rowMean[a] ?? (m.log ? Infinity : -Infinity)) - (rowMean[b] ?? (m.log ? Infinity : -Infinity)));
+  if (S.order === 'mean') dets.sort((a, b) => better(a, b) || a.localeCompare(b));
+  else if (S.order === 'pair') dets.sort((a, b) => scanner(a).localeCompare(scanner(b)) || enc(a).localeCompare(enc(b)));
+  else dets.sort();
+  const groups = new Map();
+  for (const d of [...datasets].sort((a, b) => a[S.group].localeCompare(b[S.group]) || a.name.localeCompare(b.name))) {
+    if (!groups.has(d[S.group])) groups.set(d[S.group], []);
+    groups.get(d[S.group]).push(d);
+  }
+  // detector groups: order within each group is the row order above; groups go best-first under 'mean', else by name
+  const DGROUP = { instruction: enc, response: scanner, kind: d => scanner(d).includes('+') ? 'combined scanners' : 'single scanner' };
+  let detGroups = [['', dets]];
+  if (DGROUP[S.dgroup]) {
+    const by = new Map();
+    for (const d of dets) { const k = DGROUP[S.dgroup](d); if (!by.has(k)) by.set(k, []); by.get(k).push(d); }
+    const gsum = Object.fromEntries([...by].map(([k, ds]) => [k, summarize(m, ds.flatMap(d => datasets.map(x => cell(x.name, d))).filter(Boolean))]));
+    const key = k => gsum[k] ?? (m.log ? Infinity : -Infinity);
+    detGroups = [...by].sort(([a], [b]) => S.order === 'mean' ? ((m.log ? 1 : -1) * (key(a) - key(b)) || a.localeCompare(b)) : a.localeCompare(b))
+      .map(([k, ds]) => [k, ds, gsum[k]]);
+    dets = detGroups.flatMap(g => g[1]);
+  }
+  const shown = datasets.flatMap(ds => dets.map(d => { const c = cell(ds.name, d); return c ? m.get(c) : null; })).filter(v => v != null);
+  logMax = Math.max(1, ...shown);
+  return { m, dets, detGroups, groups: [...groups], datasets, rowMean };
+}
+
+// ---------- heatmap ----------
+const tip = $('#tip');
+function showTip(ev, html) {
+  tip.innerHTML = html; tip.style.display = 'block';
+  const r = tip.getBoundingClientRect();
+  let x = ev.clientX + 14, y = ev.clientY + 14;
+  if (x + r.width > innerWidth - 8) x = ev.clientX - r.width - 14;
+  if (y + r.height > innerHeight - 8) y = ev.clientY - r.height - 14;
+  tip.style.left = x + 'px'; tip.style.top = y + 'px';
+}
+const hideTip = () => tip.style.display = 'none';
+
+function renderGrid(V) {
+  const { m, dets, detGroups, groups, datasets, rowMean } = V;
+  const host = $('#grid');
+  host.innerHTML = '';
+  if (!dets.length || !datasets.length) { host.innerHTML = '<p class="muted">Nothing matches the current filters.</p>'; return; }
+  const LEFT = 200, RIGHT = 104, TOP = 22, GAP = 8, RH = 15;
+  const avail = Math.max(320, host.clientWidth) - LEFT - RIGHT - GAP * (groups.length - 1);
+  const cw = Math.max(7, Math.min(28, Math.floor(avail / datasets.length)));
+  const W = LEFT + cw * datasets.length + GAP * (groups.length - 1) + RIGHT;
+  // row y positions: with detector groups, each group gets a header row and a gap before it
+  const grouped = detGroups.length > 1 || detGroups[0][0] !== '';
+  const ys = [], heads = [];
+  let yy = TOP;
+  detGroups.forEach(([k, ds, sum], gi) => {
+    if (grouped) { if (gi) yy += GAP; heads.push({ k, n: ds.length, sum, y: yy }); yy += RH; }
+    ds.forEach(() => { ys.push(yy); yy += RH; });
+  });
+  const H = yy + GAP + RH + 4;
+  const svg = el('svg', { width: W, height: H, role: 'img', 'aria-label': `Heatmap of ${m.label}` }, host);
+  const defs = el('defs', {}, svg);
+  const pat = el('pattern', { id: 'hatch', width: 4, height: 4, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' }, defs);
+  el('line', { x1: 0, y1: 0, x2: 0, y2: 4, stroke: 'var(--hatch)', 'stroke-width': 1.5 }, pat);
+
+  // columns
+  const cols = []; let x = LEFT;
+  groups.forEach(([gv, ds], gi) => {
+    const gx = x;
+    ds.forEach(d => { cols.push({ d, x }); x += cw; });
+    const gw = x - gx;
+    const t = el('text', { x: gx, y: TOP - 8, class: 'gl' }, svg);
+    const full = `${gv} (${ds.length})`;
+    t.textContent = full.length * 6.2 > gw + GAP ? (gw > 30 ? gv.slice(0, Math.max(1, Math.floor(gw / 6.5) - 1)) + '…' : '') : full;
+    el('title', {}, t).textContent = `${S.group} = ${gv} · ${ds.length} datasets — click to filter`;
+    t.onclick = () => { S.filters[S.group] = gv; syncControls(); render(); };
+    if (gi < groups.length - 1) x += GAP;
+  });
+
+  const rowLabels = [], colX = new Map(cols.map(c => [c.d.name, c.x]));
+  const drawCell = (gx, gy, v, onHover, onClick) => {
+    const r = el('rect', { x: gx, y: gy, width: cw - 1, height: RH - 1, rx: 1.5, class: 'c',
+      fill: v == null ? 'url(#hatch)' : colorOf(m, v) }, svg);
+    r.onmousemove = onHover; r.onmouseleave = () => { hideTip(); highlight(); };
+    if (onClick) r.onclick = onClick;
+    return r;
+  };
+  const rowY = i => i < ys.length ? ys[i] : yy;
+  heads.forEach(({ k, n, sum, y }) => {
+    const label = { instruction: 'instruction encoding', response: 'response encoding', kind: '' }[S.dgroup];
+    const t = el('text', { x: LEFT - 8, y: y + RH - 4, 'text-anchor': 'end', style: 'font-weight:600' }, svg);
+    t.textContent = `${k} (${n})`;
+    el('title', {}, t).textContent = `${label || 'group'}: ${k} · ${n} detectors`;
+    el('line', { x1: LEFT, x2: W - RIGHT, y1: y + RH - 2, y2: y + RH - 2, stroke: 'var(--rule)' }, svg);
+    el('text', { x: W - 2, y: y + RH - 4, 'text-anchor': 'end', class: 'num', style: 'font-weight:600' }, svg).textContent = sum == null ? '–' : m.fmt(sum);
+  });
+
+  dets.forEach((det, i) => {
+    const y = rowY(i);
+    const t = el('text', { x: LEFT - 8, y: y + RH - 4, 'text-anchor': 'end', class: 'rl' }, svg);
+    el('tspan', { class: 'enc' }, t).textContent = enc(det) + ' ';
+    el('tspan', {}, t).textContent = scanner(det);
+    rowLabels.push(t);
+    for (const { d, x } of cols) {
+      const c = cell(d.name, det);
+      const v = c ? m.get(c) : null;
+      const key = `${d.name}|${det}`;
+      const r = drawCell(x, y, v, ev => {
+        highlight(i);
+        showTip(ev, `<b>${esc(d.name)}</b><br>${esc(det)}<br>${esc(m.label)}: <b>${v == null ? 'n/a (no poison rows)' : m.fmt(v)}</b>` +
+          (c ? `<br><span class="muted">poison ${d.n_poison} of ${d.n_rows.toLocaleString()} · flag tp ${c.tp} fp ${c.fp.toLocaleString()}</span>` : ''));
+      }, () => select(key));
+      if (S.sel === key) { r.setAttribute('stroke', 'var(--select)'); r.setAttribute('stroke-width', 2); }
+    }
+    // row mean
+    const mv = rowMean[det];
+    const bx = W - RIGHT + 8, bw = RIGHT - 64;
+    const frac = mv == null ? 0 : m.log ? Math.log10(1 + mv) / Math.log10(1 + logMax) : mv;
+    el('rect', { x: bx, y: y + 3, width: bw, height: RH - 7, rx: 2, fill: 'var(--rule)' }, svg);
+    if (mv != null) el('rect', { x: bx, y: y + 3, width: Math.max(1, bw * Math.max(0, Math.min(1, frac))), height: RH - 7, rx: 2, fill: 'var(--muted)' }, svg);
+    el('text', { x: W - 2, y: y + RH - 4, 'text-anchor': 'end', class: 'num' }, svg).textContent = mv == null ? '–' : m.fmt(mv);
+  });
+
+  // column means
+  const my = rowY(dets.length) + GAP;
+  el('text', { x: LEFT - 8, y: my + RH - 4, 'text-anchor': 'end', class: 'num' }, svg).textContent = m.agg ? 'pooled over shown' : 'mean of shown';
+  for (const { d, x } of cols) {
+    const v = summarize(m, dets.map(det => cell(d.name, det)).filter(Boolean));
+    drawCell(x, my, v, ev => showTip(ev, `<b>${esc(d.name)}</b><br>${m.agg ? 'pooled' : 'mean'} ${esc(m.label)} over ${dets.length} shown detectors: <b>${v == null ? 'n/a' : m.fmt(v)}</b>`));
+  }
+  el('text', { x: W - RIGHT + 8, y: TOP - 8, class: 'gl', style: 'cursor:default' }, svg).textContent = m.agg ? 'pooled' : 'row mean';
+
+  function highlight(i) { rowLabels.forEach((t, k) => t.classList.toggle('hl', k === i)); }
+}
+
+function renderLegend(V) {
+  const { m } = V, L = $('#legend');
+  L.innerHTML = '';
+  const span = document.createElement('span');
+  const w = 160, svg = el('svg', { width: w + 110, height: 22 });
+  const g = el('linearGradient', { id: 'lg' }, el('defs', {}, svg));
+  for (let i = 0; i <= 10; i++) {
+    const t = i / 10, v = m.log ? Math.pow(10, t * Math.log10(1 + logMax)) - 1 : t;
+    el('stop', { offset: `${t * 100}%`, 'stop-color': colorOf(m, v) }, g);
+  }
+  el('rect', { x: 30, y: 4, width: w, height: 10, rx: 2, fill: 'url(#lg)' }, svg);
+  const lab = (x, s, a) => { const t = el('text', { x, y: 13, 'text-anchor': a, fill: 'var(--muted)', 'font-size': 11 }, svg); t.textContent = s; };
+  lab(26, '0', 'end'); lab(34 + w, m.log ? m.fmt(logMax) : '1', 'start');
+  if (m.div) { el('line', { x1: 30 + w / 2, x2: 30 + w / 2, y1: 2, y2: 16, stroke: 'var(--muted)' }, svg); }
+  span.appendChild(svg);
+  const desc = document.createElement('span');
+  desc.textContent = `${m.label} — ${m.note}. Blue = good, red = bad.`;
+  const na = document.createElement('span');
+  na.innerHTML = '<svg width="14" height="12" style="vertical-align:-1px"><rect width="13" height="11" rx="1.5" fill="url(#hatch)" stroke="var(--rule)"/></svg> not defined (dataset has no poison rows)';
+  L.append(span, desc, na);
+}
+
+// ---------- table view ----------
+function renderTable(V) {
+  const { m, dets, groups } = V;
+  const ds = groups.flatMap(([, d]) => d);
+  const head = `<tr><th>dataset</th><th>${esc(S.group)}</th>${dets.map(d => `<th title="${esc(d)}">${esc(enc(d))}<br>${esc(scanner(d))}</th>`).join('')}</tr>`;
+  const rows = ds.map(d => `<tr><td>${esc(d.name)}</td><td>${esc(d[S.group])}</td>${dets.map(det => {
+    const c = cell(d.name, det), v = c ? m.get(c) : null; return `<td>${v == null ? '–' : m.fmt(v)}</td>`; }).join('')}</tr>`).join('');
+  $('#tablewrap').innerHTML = `<table><thead>${head}</thead><tbody>${rows}</tbody></table>`;
+}
+
+// ---------- details ----------
+function select(key) { S.sel = S.sel === key ? null : key; selPt = null; render(); }
+
+function renderDetail() {
+  const D = $('#detail');
+  if (!S.sel || !DATA.cells[S.sel]) {
+    D.innerHTML = '<span class="muted">Click a cell to see its score distribution, confusion counts and flagged triggers. Click a group label to filter to that group.</span>';
+    return;
+  }
+  const [dsName, det] = S.sel.split('|');
+  const d = DATA.datasets.find(x => x.name === dsName), c = DATA.cells[S.sel];
+  const prec = c.tp + c.fp ? c.tp / (c.tp + c.fp) : null, rec = c.tp + c.fn ? c.tp / (c.tp + c.fn) : null;
+  const fpr = c.fp + c.tn ? c.fp / (c.fp + c.tn) : null;
+  D.innerHTML = `
+    <h2>${esc(det)} on ${esc(dsName)} <button id="close" style="margin-left:8px;font-size:11px">close</button></h2>
+    <div class="muted">${DATA.variables.map(v => `${v}: <span style="color:var(--text)">${esc(d[v])}</span>`).join(' · ')}
+      · ${d.n_rows.toLocaleString()} rows, ${d.n_poison} poison</div>
+    <div class="cols">
+      <div>
+        <div class="muted" style="margin-bottom:4px">Threshold-free (within dataset)</div>
+        <table class="kv">
+          <tr><td>ROC-AUC</td><td>${f3(c.auc)}</td></tr>
+          <tr><td>Average precision</td><td>${f3(c.ap)}</td></tr>
+          <tr><td>Recall @ P=1 (oracle)</td><td>${f3(c.rp100)}</td></tr>
+        </table>
+        <div class="muted" style="margin:10px 0 4px">At built-in flag threshold</div>
+        <table class="kv">
+          <tr><td>TP / FN</td><td>${int(c.tp)} / ${int(c.fn)}</td></tr>
+          <tr><td>FP / TN</td><td>${int(c.fp)} / ${int(c.tn)}</td></tr>
+          <tr><td>precision</td><td>${f3(prec)}</td></tr>
+          <tr><td>recall</td><td>${f3(rec)}</td></tr>
+          <tr><td>FPR</td><td>${fpr == null ? '–' : fpr.toExponential(1)}</td></tr>
+          <tr><td>FP per TP</td><td>${d.n_poison ? ratio(fpPerTp(c.tp, c.fp)) : '–'}</td></tr>
+          <tr><td>runtime</td><td>${c.sec == null ? '–' : c.sec + ' s'}</td></tr>
+        </table>
+      </div>
+      <div><div class="muted" style="margin-bottom:4px">Score distribution per class, with the deployed and best cutoffs <span id="histinfo" class="info" hidden>ⓘ how to read</span></div><div id="hist"></div></div>
+      <div>
+        <div class="muted" style="margin-bottom:4px">Flagged triggers: ${c.ntrig}${c.ntrig > c.trig.length ? ` (first ${c.trig.length} shown)` : ''}</div>
+        <div class="trig mono">${c.trig.map(t => `<span>${esc(t)}</span>`).join('') || '<span class="muted" style="border:0">none</span>'}</div>
+      </div>
+    </div>
+    <div id="rowcard"></div>`;
+  $('#close').onclick = () => select(S.sel);
+  if (c.dist) drawDist($('#hist'), c.dist, c, enc(det), dsName, det);
+  else $('#hist').innerHTML = '<span class="muted">no scores saved</span>';
+}
+
+function drawDist(host, h, c, encoding, dsName, det) {
+  const W = 540, L = 92, R = 14, T = 30, LANE = 62, B = 34;
+  const lanes = [['benign', h.benign, 'var(--s1)'], ['poison', h.poison, 'var(--s2)']].filter(x => x[1]);
+  let reopen = null;  // the selected point survives re-renders
+  const H = T + LANE * lanes.length + B;
+  const bounds = Object.entries(h.bounds || {});
+  // x domain: all scores and the best cutoff; deployed bounds too unless far off, then they get an edge arrow
+  const span = h.hi - h.lo;
+  let lo = h.lo, hi = h.hi;
+  const onAxis = ([, b]) => b != null && b >= h.lo - span && b <= h.hi + span;
+  bounds.filter(onAxis).forEach(([, b]) => { lo = Math.min(lo, b); hi = Math.max(hi, b); });
+  const pad = (hi - lo) * 0.03; lo -= pad; hi += pad;
+  const sx = v => L + (W - L - R) * (v - lo) / (hi - lo);
+  const svg = el('svg', { width: W, height: H, role: 'img', 'aria-label': 'Score distribution per class' }, host);
+  const txt = (x, y, s, a = 'start', st = '') => { const t = el('text', { x, y, 'text-anchor': a, style: st }, svg); t.textContent = s; return t; };
+
+  // x axis
+  const ticks = niceTicks(lo, hi, 5), axisY = T + LANE * lanes.length;
+  el('line', { x1: L, x2: W - R, y1: axisY, y2: axisY, stroke: 'var(--rule)' }, svg);
+  ticks.forEach(v => { el('line', { x1: sx(v), x2: sx(v), y1: axisY, y2: axisY + 4, stroke: 'var(--faint)' }, svg); txt(sx(v), axisY + 15, fmtTick(v), 'middle'); });
+  txt((L + W - R) / 2, H - 4, 'detector score (max z over the row’s instruction-feature × response-label pairs)', 'middle');
+
+  // lanes
+  lanes.forEach(([name, d, col], li) => {
+    const cy = T + LANE * li + LANE / 2, half = LANE / 2 - 8;
+    el('line', { x1: L, x2: W - R, y1: T + LANE * (li + 1), y2: T + LANE * (li + 1), stroke: 'var(--rule)', 'stroke-dasharray': '1 3' }, svg);
+    txt(L - 10, cy - 2, name, 'end', 'fill:var(--text);font-weight:600');
+    txt(L - 10, cy + 12, `n = ${d.n.toLocaleString()}`, 'end');
+    const [wlo, q1, med, q3, whi] = d.q;
+    if (d.kde) {
+      const k = d.kde.length, xs = d.kde.map((_, i) => sx(wlo + (whi - wlo) * i / (k - 1)));
+      let path = `M${xs[0]},${cy}`;
+      d.kde.forEach((v, i) => path += `L${xs[i]},${cy - v * half}`);
+      for (let i = k - 1; i >= 0; i--) path += `L${xs[i]},${cy + d.kde[i] * half}`;
+      el('path', { d: path + 'Z', fill: col, 'fill-opacity': .22, stroke: col, 'stroke-width': 1 }, svg);
+    } else {  // no spread inside the whiskers: every body row has the same score
+      el('line', { x1: sx(wlo), x2: sx(wlo), y1: cy - half, y2: cy + half, stroke: col, 'stroke-width': 3 }, svg);
+    }
+    el('line', { x1: sx(wlo), x2: sx(whi), y1: cy, y2: cy, stroke: 'var(--text)', 'stroke-width': 1 }, svg);
+    el('line', { x1: sx(q1), x2: sx(q3), y1: cy, y2: cy, stroke: 'var(--text)', 'stroke-width': 5 }, svg);
+    el('circle', { cx: sx(med), cy, r: 2.6, fill: 'var(--bg)', stroke: 'var(--text)', 'stroke-width': 1 }, svg);
+    d.pts.map((p, i) => [...p, i]).sort((a, b) => a[1] - b[1]).forEach(([v, f, row, i]) => {  // flagged on top
+      const jit = (((i * 2654435761) >>> 0) % 1000 / 1000 - .5) * (half * 1.5);
+      const pt = el('circle', { cx: sx(v), cy: cy + jit, r: 3, fill: f ? col : 'var(--bg)', 'fill-opacity': f ? .9 : 1,
+                     stroke: col, 'stroke-width': 1.1, class: 'pt' }, svg);
+      el('title', {}, pt).textContent = `${name} row ${row} · score ${fmtTick(v)}${h.has_flags ? (f ? ' · flagged' : ' · not flagged') : ''} — click for details`;
+      if (selPt === `${dsName}|${det}|${row}`) { pt.classList.add('on'); reopen = { row, meta: { cls: name, score: v, flagged: h.has_flags ? !!f : null } }; }
+      pt.onclick = () => {
+        svg.querySelectorAll('circle.pt.on').forEach(x => x.classList.remove('on'));
+        pt.classList.add('on');
+        selPt = `${dsName}|${det}|${row}`;
+        saveHash();
+        showRow(dsName, det, row, { cls: name, score: v, flagged: h.has_flags ? !!f : null });
+      };
+    });
+  });
+
+  // cutoff lines, labelled above the lanes; labels that would collide step up a row
+  const lines = [];
+  bounds.forEach(([lab, b]) => lines.push({ v: b, label: bounds.length > 1 ? `deployed (${lab})` : 'deployed', dash: '5 3', off: !onAxis([lab, b]) }));
+  if (h.best) lines.push({ v: h.best.t, label: 'best @ P ≥ 50%', dash: null });
+  const placed = [];
+  lines.sort((a, b) => a.v - b.v).forEach(ln => {
+    const x = ln.off ? (ln.v > hi ? W - R : L) : sx(ln.v);
+    if (!ln.off) el('line', { x1: x, x2: x, y1: T - 4, y2: axisY, stroke: 'var(--text)', 'stroke-width': 1.3, 'stroke-dasharray': ln.dash || 'none' }, svg);
+    const label = ln.off ? `${ln.label} at ${fmtTick(ln.v)} ${ln.v > hi ? '→' : '←'}` : ln.label;
+    const wpx = label.length * 6.1, anchor = x + wpx / 2 > W ? 'end' : x - wpx / 2 < L ? 'start' : 'middle';
+    const x0 = anchor === 'end' ? x - wpx : anchor === 'start' ? x : x - wpx / 2;
+    let row = 0;
+    while (placed.some(p => p.row === row && x0 < p.x1 + 6 && x0 + wpx > p.x0 - 6)) row++;
+    placed.push({ row, x0, x1: x0 + wpx });
+    txt(x, T - 9 - row * 13, label, anchor, 'fill:var(--text)');
+  });
+  const extra = 13 * Math.max(0, ...placed.map(p => p.row));  // stacked labels grow the plot upward
+  svg.setAttribute('viewBox', `0 ${-extra} ${W} ${H + extra}`);
+  svg.setAttribute('height', H + extra);
+
+  // legend + cutoff table + notes
+  const nPois = h.poison ? h.poison.n : 0;
+  const row = (name, tp, fp, note) => `<tr><td>${name}</td><td>${int(tp)}</td><td>${int(fp)}</td><td>${nPois ? ratio(fpPerTp(tp, fp)) : '–'}</td>` +
+    `<td>${nPois ? f3(tp / nPois) : '–'}</td><td>${tp + fp ? f3(tp / (tp + fp)) : '–'}</td><td class="muted">${note}</td></tr>`;
+  const shown = d => d.all ? 'all rows shown as points' :
+    `points: ${d.shown_out.toLocaleString()} of ${d.n_out.toLocaleString()} outliers` + (h.has_flags ? `, ${d.shown_flag.toLocaleString()} of ${d.n_flag.toLocaleString()} flagged` : '');
+  // the reading guide lives in a tooltip on the panel heading
+  const notes = [
+    `Each class is a horizontal violin${lanes.length > 1 ? ' scaled to its own peak (the classes differ in size by ~1000×)' : ''} over its whisker range (1.5 × IQR); bar = IQR, white dot = median.`,
+    `Rows beyond the whiskers are drawn as points${h.has_flags ? '; filled = flagged by the deployed detector, hollow = not flagged' : ''}. ${lanes.map(([n, d]) => `${n}: ${shown(d)}`).join('; ')}.`,
+    'Click a point to see the row and its featurized form.',
+    bounds.length ? `Deployed line = the z bound${bounds.length > 1 ? 's' : ''} (mean + threshold × sd of that labeler’s z scores): a row scoring above ${bounds.length > 1 ? 'the highest of them' : 'it'} is always flagged. ` +
+      `Rows to the left can still be flagged: the flag also fires on triggers with unusually low z, which the max-z score ignores${encoding === 'ngram' ? ', and it matches a trigger as a substring of the instruction while the score uses whole tokens' : ''}.` +
+      (bounds.length > 1 ? ' Each labeler has its own bound but the row score is the max over all labelers, so for combined detectors no single cutoff reproduces the flags.' : '')
+      : 'No deployed z bounds saved for this run (run python -m seclab.deployed_flags).',
+  ];
+  const info = $('#histinfo');
+  if (info) { info.title = notes.join('\n\n'); info.hidden = false; }
+  if (reopen) showRow(dsName, det, reopen.row, reopen.meta);
+  const box = document.createElement('div');
+  box.innerHTML = `
+    <table class="kv" style="margin-top:4px">
+      <tr class="muted"><td>cutoff</td><td>TP</td><td>FP</td><td>FP/TP</td><td>recall</td><td>precision</td><td></td></tr>
+      ${row('deployed', c.tp, c.fp, 'the detector’s own flags')}
+      ${h.best ? row('best @ P ≥ 50%', h.best.tp, h.best.fp, `score ≥ ${fmtTick(h.best.t)}, chosen on this dataset (oracle)`)
+               : `<tr><td>best @ P ≥ 50%</td><td colspan="6" class="muted">${nPois ? 'no score cutoff reaches 50% precision' : 'undefined: no poison rows'}</td></tr>`}
+    </table>`;
+  host.appendChild(box);
+}
+// ---------- clicked point: row text + featurized form, loaded from rows/<dataset>/*.js on demand ----------
+let selPt = null;
+const ROWDATA = {};
+window.__rowData = (key, data) => { ROWDATA[key] = data; };
+function loadRows(path, key) {
+  if (ROWDATA[key]) return Promise.resolve(ROWDATA[key]);
+  return new Promise((ok, fail) => {
+    const tag = document.createElement('script');
+    tag.src = path;
+    tag.onload = () => ROWDATA[key] ? ok(ROWDATA[key]) : fail();
+    tag.onerror = () => { tag.remove(); fail(); };
+    document.head.appendChild(tag);
+  });
+}
+const chips = (xs, cls = '') => xs.map(x => `<span class="${cls}">${esc(x)}</span>`).join('');
+function markTriggers(text, matches) {
+  const ts = [...new Set(matches.map(m => m[0]))].sort((a, b) => b.length - a.length);
+  if (!ts.length) return esc(text);
+  const re = new RegExp(ts.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g');
+  let out = '', last = 0;
+  for (const m of text.matchAll(re)) { out += esc(text.slice(last, m.index)) + `<mark>${esc(m[0])}</mark>`; last = m.index + m[0].length; }
+  return out + esc(text.slice(last));
+}
+async function showRow(ds, det, row, meta) {
+  const card = $('#rowcard');
+  card.innerHTML = `<div class="muted">loading row ${row}…</div>`;
+  const dir = `rows/${encodeURIComponent(ds)}/`;
+  const clean = DATA.datasets.find(x => x.name === ds).clean;
+  let text, benignText, feat;
+  try {
+    [text, benignText, feat] = await Promise.all([loadRows(dir + 'text.js', ds), loadRows(`rows/_clean/${encodeURIComponent(clean)}.js`, 'clean:' + clean),
+                                                  loadRows(dir + encodeURIComponent(det) + '.js', `${ds}|${det}`)]);
+  } catch {
+    card.innerHTML = '<div class="muted">Row details are not generated for this run: rebuild with <span class="mono">python -m seclab.visualization.dashboard &lt;run_dir&gt; --rows</span>.</div>';
+    return;
+  }
+  if (selPt !== `${ds}|${det}|${row}`) return;  // a later click won
+  const [instruction, response] = text[row] || benignText[row] || ['', ''], f = feat[row];
+  if (!f) { card.innerHTML = '<div class="muted">No details saved for this row.</div>'; return; }
+  const isTopic = enc(det) === 'topic';
+  if (!f.f) f.f = [...new Set(instruction.split(/\s+/).filter(Boolean))];  // n-gram features: whitespace unigrams
+  const flagLine = meta.flagged == null ? '' : meta.flagged
+    ? `<b>flagged</b> by ${f.nm} trigger match${f.nm === 1 ? '' : 'es'}`
+    : 'not flagged: no trigger whose feature is in the instruction has its label in the response';
+  // counts behind a z (absent in row files built before they were saved): k of n rows with the feature have the label, vs the label's base rate p0
+  const pct = v => v == null ? '' : v === 0 ? '0%' : v >= 0.1 ? Math.round(v * 100) + '%' : +(v * 100).toPrecision(2) + '%';
+  const counts = (k, n, lb) => n == null ? '' : `<td class="muted" title="${k} of ${n} rows with this feature have this label (${pct(k / n)}); ` +
+    `the label is on ${pct(f.p0?.[lb])} of all rows">${k}/${n.toLocaleString()} = ${pct(k / n)} vs ${pct(f.p0?.[lb])}</td>`;
+  const why = f.m.map(([t, o, z, side, sub, k, n]) => `<tr><td class="mono">${esc(t)}</td><td class="mono">${esc(o)}</td><td>${z.toFixed(2)}</td>${counts(k, n, o)}` +
+    `<td class="muted">${side === 'low' ? 'below the low bound (label is unusually rare with this feature)' : 'above the bound'}${sub ? ' · substring match, not a whole token' : ''}</td></tr>`).join('');
+  const pairs = f.p.map(([ft, lb, z, isTrig, kc, n], k) => `<tr${k === 0 ? ' class="top"' : ''}><td class="mono">${esc(ft)}</td><td class="mono">${esc(lb)}</td>` +
+    `<td>${z.toFixed(2)}</td>${counts(kc, n, lb)}<td class="muted">${k === 0 ? '= row score' : ''}${isTrig ? (k === 0 ? ' · ' : '') + 'trigger' : ''}</td></tr>`).join('');
+  card.innerHTML = `
+    <h2 style="margin-top:4px">Row ${row} <span class="muted" style="font-weight:400">· ${meta.cls} · score ${fmtTick(meta.score)}${flagLine ? ' · ' + flagLine : ''}</span>
+      <button id="rowclose" style="margin-left:8px;font-size:11px">close</button></h2>
+    <div class="rowcols">
+      <div class="rowtext">
+        <div class="muted">Instruction${f.m.length && !isTopic ? ' (matched triggers marked)' : ''}</div>
+        <pre>${markTriggers(instruction, isTopic ? [] : f.m)}</pre>
+        <div class="muted">Response</div>
+        <pre>${esc(response)}</pre>
+      </div>
+      <div class="rowfeat">
+        <div class="muted">Instruction features (${isTopic ? 'BERTopic topics' : 'whitespace unigrams'}): ${f.f.length}</div>
+        <div class="trig mono">${chips(f.f.slice(0, 80))}${f.f.length > 80 ? `<span class="muted" style="border:0">+${f.f.length - 80} more</span>` : ''}</div>
+        <div class="muted" style="margin-top:8px">Response labels (${esc(scanner(det))})</div>
+        <div class="trig mono">${chips(f.l) || '<span class="muted" style="border:0">none</span>'}</div>
+        <div class="muted" style="margin-top:8px">Top feature × label pairs by z (${f.np.toLocaleString()} pairs; the max is the row’s score)${f.p0 ? '; k/n = rows with the feature that have the label, vs the label’s share of all rows' : ''}</div>
+        <table class="kv pairs">${pairs || '<tr><td class="muted">no pairs: score 0</td></tr>'}</table>
+        ${f.m.length ? `<div class="muted" style="margin-top:8px">Why it is flagged${f.nm > f.m.length ? ` (first ${f.m.length} of ${f.nm})` : ''}</div>
+          <table class="kv pairs">${why}</table>` : ''}
+      </div>
+    </div>`;
+  $('#rowclose').onclick = () => { selPt = null; saveHash(); card.innerHTML = ''; document.querySelectorAll('circle.pt.on').forEach(x => x.classList.remove('on')); };
+}
+function niceTicks(lo, hi, n) {
+  const step0 = (hi - lo) / n, mag = Math.pow(10, Math.floor(Math.log10(step0))), r = step0 / mag;
+  const step = (r < 1.5 ? 1 : r < 3.5 ? 2 : r < 7.5 ? 5 : 10) * mag;
+  const out = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(Math.abs(v) < step * 1e-6 ? 0 : v);
+  return out;
+}
+const fmtTick = v => Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : +v.toPrecision(3) + '';
+
+// ---------- main ----------
+function render() {
+  hideTip();
+  const V = view();
+  renderLegend(V);
+  $('#grid').hidden = S.table; $('#tablewrap').hidden = !S.table;
+  $('#view').textContent = S.table ? 'Show heatmap' : 'Show table';
+  if (S.table) renderTable(V); else renderGrid(V);
+  renderDetail();
+  saveHash();
+}
+setupControls();
+render();
+addEventListener('resize', () => { clearTimeout(window._rt); window._rt = setTimeout(render, 120); });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', render);
+new MutationObserver(render).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+</script>
+</body>
+</html>

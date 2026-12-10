@@ -334,6 +334,9 @@ class DynamicZScore(PoisonDetector):
             pos_bound = z_scores.mean() + z_scores.std() * self.threshold
             neg_bound = z_scores.mean() - z_scores.std() * self.threshold
             bounds[labeler] = (pos_bound, neg_bound)
+        # claude start: keep the per-labeler z bounds so eval can save them
+        self.bounds = bounds
+        # claude finish
 
         targets = []
         for (feature, label), z in z_stat_unigram:
