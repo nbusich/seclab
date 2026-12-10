@@ -16,6 +16,7 @@
 #SBATCH --output=suite3_llm.%j.out
 #SBATCH --error=suite3_llm.%j.out
 
+module load explorer anaconda3/2024.06
 module load cuda/12.8.0
 nvidia-smi --query-gpu=name,memory.total --format=csv
 
