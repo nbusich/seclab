@@ -77,8 +77,8 @@ trap 'say "stopped by signal"; exit 1' INT TERM
 
 # ---------- 3. server ----------
 # Try the requested slots/context first; if the KV cache does not fit, retry with 8-bit KV cache (needs flash
-# attention), then with half the context per slot, then with NP=8. Each attempt waits for /health or for the
-# server to exit.
+# attention), then with half the slots at the same 4096 tokens per slot. Never shrink the per-slot context: the
+# longest pending prompt (~2.2k tokens) plus max_tokens 1024 needs ~3.3k. Each attempt waits for /health or exit.
 start_server() {  # np ctx extra-flags...
   local np=$1 ctx=$2; shift 2
   say "starting llama-server: $(basename "$GGUF"), $np slots, ctx $ctx $*"
@@ -93,8 +93,8 @@ start_server() {  # np ctx extra-flags...
 }
 start_server "$NP" "$CTX" $FA \
   || start_server "$NP" "$CTX" -fa on -ctk q8_0 -ctv q8_0 \
-  || start_server "$NP" "$((CTX / 2))" -fa on -ctk q8_0 -ctv q8_0 \
   || start_server 8 32768 $FA \
+  || start_server 8 32768 -fa on -ctk q8_0 -ctv q8_0 \
   || die "llama-server would not start (log above; unknown --jinja/--reasoning-budget -> llama.cpp too old)"
 say "server up with $NP slots"
 
