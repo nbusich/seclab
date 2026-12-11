@@ -185,6 +185,9 @@ def main():
         for job, n in sorted(queued.items()):
             print(f"  {job}: {n}")
         print("answer them (see scripts/explorer/) and re-run this command.")
+    elif pending_datasets:
+        print(f"no LLM prompts pending, but {pending_datasets} datasets still fail payload checks (stored answers are not\n"
+              "re-queued); suite v3 is NOT complete.")
     else:
         print("no LLM prompts pending; suite v3 is complete.")
 

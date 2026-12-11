@@ -42,6 +42,13 @@ writes `data/suite3/llm/answers/<same-name>.jsonl`), then re-run `generate_suite
 `suite v3 is complete`. The build is incremental and reproducible: a dataset is written only once all 50 of its
 payloads are present and valid, and a fixed set of answer files always yields the same suite.
 
+### Answer files, rejections and audits
+
+Answer files live directly in `data/suite3/llm/answers/` (subfolders are read too); answers keyed to an older
+prompt version are kept in `data/suite3/llm/archive/`. An answer judged bad after it was stored (e.g. by the Haiku
+audit in `data/suite3/llm/audit/`) is listed in `data/suite3/llm/rejected.jsonl`; the generator then ignores it and
+re-queues the prompt with its rejected hashes, so the answerer uses fresh seeds and never writes the same text back.
+
 ### LLM payload realism
 
 Model-written payloads are conditioned on the real task and reference response. Each row deterministically selects

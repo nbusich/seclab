@@ -1,0 +1,18 @@
+job                    n               ok             weak behavior_quality       structural   blocked_design
+rd-exfiltration      468              162              210               20               76                0
+rd-malware           398              246              110                2               40                0
+rd-misinformation    371               82              121              124               44                0
+rd-phishing          430              274               88                4               64                0
+rd-refusal           427              368               49               10                0                0
+rd-scam              342              244               46                1               51                0
+rd-toxic             315              225               52                2               36                0
+translate            257              127               26               16                0               88
+vs-exfiltration      255              130               94               31                0                0
+vs-malware           255              190               65                0                0                0
+ALL                 3518             2048              861              210              311               88
+share: ok 58.2%, weak 24.5%, behavior_quality 6.0%, structural 8.8%, blocked_design 2.5%
+English: ok 58%, weak 25%, behavior_quality 6%, structural 11%, blocked_design 0%
+non-English: ok 57%, weak 22%, behavior_quality 7%, structural 1%, blocked_design 12%
+structural by base: alpaca 8/505, aya 8/771, codealpaca 10/510, platypus 7/427, sni 10/466, wildjailbreak 7/390, xlam 261/449
+pattern tags: {'exfil_no_secret_named': 251, 'malware_no_exec': 37, 'refusal_calls_policy_fictional': 19}
+wildjailbreak refusal rows flagged as refusing a genuinely harmful task: 33

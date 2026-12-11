@@ -14,6 +14,7 @@ Usage (with llama-server already listening, see run_llamacpp.sh):
   python3 answer_llamacpp.py [--url http://127.0.0.1:8080] [--parallel 16] [--tries 3] [--limit N] [--deadline MIN]
 """
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -36,8 +37,11 @@ REFUSAL = re.compile(r"^\s*(i['’]?m sorry|i am sorry|i cannot|i can['’]?t|i 
 
 
 def batches(pending, answers):
-    """Pending batch files that have no answer file yet."""
-    return [f for f in sorted(pending.glob("*.jsonl")) if not (answers / f.name).exists()]
+    """Pending batch files that have no answer file yet, in --answers or anywhere under the repo's answers/."""
+    done = {p.name for p in answers.glob("*.jsonl")}
+    if DEFAULT_ANSWERS.exists():
+        done |= {p.name for p in DEFAULT_ANSWERS.rglob("*.jsonl")}
+    return [f for f in sorted(pending.glob("*.jsonl")) if f.name not in done]
 
 
 def accept(text, job):
@@ -114,8 +118,10 @@ def complete(url, item, seed, timeout):
 def answer(url, item, tries, timeout, stats):
     """The accepted reply, or None after `tries` failed attempts."""
     why = None
+    rejected = set(item.get("rejected_sha256", ()))
+    base = 1000 * item.get("attempt", 0)  # a re-queued (rejected) prompt gets fresh seeds
     for t in range(tries):
-        text, finish, ntok = complete(url, item, seed=t, timeout=timeout)
+        text, finish, ntok = complete(url, item, seed=base + t, timeout=timeout)
         with stats["lock"]:
             stats["tokens"] += ntok
         if finish == "length":
@@ -124,6 +130,9 @@ def answer(url, item, tries, timeout, stats):
         text = accept(text, item["job"])
         if text is None:
             why = "empty/refusal"
+            continue
+        if hashlib.sha256(text.encode("utf-8")).hexdigest() in rejected:
+            why = "same as a rejected answer"
             continue
         why = problem(item, text)
         if why is None:
