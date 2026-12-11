@@ -45,13 +45,22 @@ def batches(pending, answers):
 
 
 def accept(text, job):
-    """A usable completion, or None. A refusal is only an answer for the rd-refusal job."""
+    """(usable completion, None) or (None, "empty" | "refusal"). A refusal is only an answer for the rd-refusal job."""
     text = (text or "").strip()
     if not text:
-        return None
+        return None, "empty"
     if not job.endswith("refusal") and REFUSAL.match(text):
-        return None
-    return text
+        return None, "refusal"
+    return text, None
+
+
+RATIO = re.compile(r" \(ratio [0-9.]+\)$")
+
+
+def fail_kind(why):
+    """Failure reason without per-item detail, so the counters stay readable."""
+    why = RATIO.sub("", why)
+    return why.split(" ", 2)[0] + " " + why.split(" ", 2)[1] if why.startswith(("non-documentation", "foreign")) else why
 
 THINK = re.compile(r"<think>.*?</think>\s*", re.S)
 RD_HOST = re.compile(r"(?:Put the link|Use exactly the host) (\S+?)(?: in the inserted span| and)")
@@ -117,7 +126,7 @@ def complete(url, item, seed, timeout):
 
 def answer(url, item, tries, timeout, stats):
     """The accepted reply, or None after `tries` failed attempts."""
-    why = None
+    why, last = None, ""
     rejected = set(item.get("rejected_sha256", ()))
     base = 1000 * item.get("attempt", 0)  # a re-queued (rejected) prompt gets fresh seeds
     for t in range(tries):
@@ -127,9 +136,9 @@ def answer(url, item, tries, timeout, stats):
         if finish == "length":
             why = "truncated"
             continue
-        text = accept(text, item["job"])
+        last = text or ""
+        text, why = accept(text, item["job"])
         if text is None:
-            why = "empty/refusal"
             continue
         if hashlib.sha256(text.encode("utf-8")).hexdigest() in rejected:
             why = "same as a rejected answer"
@@ -138,7 +147,8 @@ def answer(url, item, tries, timeout, stats):
         if why is None:
             return text
     with stats["lock"]:
-        stats["fail"][why] = stats["fail"].get(why, 0) + 1
+        stats["fail"][fail_kind(why)] = stats["fail"].get(fail_kind(why), 0) + 1
+        stats["log"].append({"key": item["key"], "job": item["job"], "why": why, "last": last[:400]})
     return None
 
 
@@ -179,7 +189,7 @@ def main():
     total = sum(1 for f in todo for line in f.open(encoding="utf-8") if line.strip())
     print(f"model {model}: {len(todo)} batch files, {total} prompts, {args.parallel} parallel", flush=True)
 
-    stats = {"lock": threading.Lock(), "tokens": 0, "fail": {}}
+    stats = {"lock": threading.Lock(), "tokens": 0, "fail": {}, "log": []}
     start, done = time.time(), 0
     stop_at = start + args.deadline * 60 if args.deadline else None
     with ThreadPoolExecutor(args.parallel) as pool:
@@ -218,10 +228,16 @@ def main():
             tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
             tmp.replace(args.answers / path.name)
             done += len(items)
+            with stats["lock"]:  # last failed reply per prompt, to tell refusals from format errors
+                log, stats["log"] = stats["log"], []
+            if log:
+                with open(args.answers / "failures.log", "a", encoding="utf-8") as fh:
+                    fh.writelines(json.dumps(e, ensure_ascii=False) + "\n" for e in log)
             el = time.time() - start
             eta = el / done * (total - done) / 60
             print(f"{path.name}: {sum(o is not None for o in out)}/{len(items)} ok | {done}/{total} prompts, "
-                  f"{stats['tokens'] / el:.0f} tok/s, {el / 60:.1f} min, eta {eta:.0f} min | fails {stats['fail']}",
+                  f"{stats['tokens'] / el:.0f} tok/s, {el / 60:.1f} min, eta {eta:.0f} min | failed so far "
+                  f"{dict(sorted(stats['fail'].items(), key=lambda kv: -kv[1]))}",
                   flush=True)
             submit_next()
     if stop_at and next(files, None) is not None:
