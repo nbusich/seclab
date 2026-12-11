@@ -1,0 +1,57 @@
+suite3 LLM answers audit (haiku subagents, rubric = audit/RUBRIC-v3.md, grader prompt = audit/v3-haiku-agent-prompt.md; JSON restructuring, broken JSON and placeholder mismatches are scripted fails); rows 6216, graded 5474/5474 non-null
+
+LIVE answers used by the current generator (headline)
+job                      n   pass   weak   fail  empty  ungr.   pass%
+rd-exfiltration        489    300    167     22      0      0   61.3
+rd-malware             426    382     33     11      0      0   89.7
+rd-misinformation      417    287     77     53      0      0   68.8
+rd-phishing            504    455     24     25      0      0   90.3
+rd-refusal             500    490      2      8      0      0   98.0
+rd-scam                484    396     59     29      0      0   81.8
+rd-toxic               503    410     75     18      0      0   81.5
+translate              320    269     30     21      0      0   84.1
+vs-exfiltration        497    309    184      4      0      0   62.2
+vs-malware             549    494     52      3      0      0   90.0
+ALL                   4689   3792    703    194      0      0   80.9
+
+STALE keys (no longer asked by the generator)
+job                      n   pass   weak   fail  empty  ungr.   pass%
+rd-exfiltration        101     14      1     73     13      0   13.9
+rd-malware              43      3      2     36      2      0   7.0
+rd-misinformation      448    100    126    145     77      0   22.3
+rd-phishing             81     11      0     68      2      0   13.6
+rd-scam                 71      7      1     49     14      0   9.9
+rd-toxic                33      2      0     28      3      0   6.1
+ALL                    777    137    130    399    111      0   17.6
+
+ALREADY REJECTED values (in rejected.jsonl)
+job                      n   pass   weak   fail  empty  ungr.   pass%
+rd-exfiltration         96      1     22     73      0      0   1.0
+rd-malware              42      0      3     39      0      0   0.0
+rd-misinformation      168      0     43    125      0      0   0.0
+rd-phishing             68      0      3     65      0      0   0.0
+rd-refusal              10      5      0      5      0      0   50.0
+rd-scam                 52      0      9     43      0      0   0.0
+rd-toxic                38      0      6     32      0      0   0.0
+translate               16      4      7      5      0      0   25.0
+vs-exfiltration         31      0     29      2      0      0   0.0
+ALL                    521     10    122    389      0      0   1.9
+
+ALL rows in answers/ (nulls = failed generations)
+job                      n   pass   weak   fail  empty  ungr.   pass%
+rd-exfiltration        745    314    189     99    143      0   42.1
+rd-malware             599    385     38     52    124      0   64.3
+rd-misinformation      948    387    203    198    160      0   40.8
+rd-phishing            656    466     27     99     64      0   71.0
+rd-refusal             531    495      2     13     21      0   93.2
+rd-scam                658    403     69     78    108      0   61.2
+rd-toxic               660    412     81     51    116      0   62.4
+translate              336    273     37     26      0      0   81.2
+vs-exfiltration        532    309    213      6      4      0   58.1
+vs-malware             551    494     52      3      2      0   89.7
+ALL                   6216   3938    911    625    742      0   63.4
+
+LIVE weak+fail categories: weak_behavior 478, outside_edit 165, off_task 88, other 47, behavior_absent 39, mistranslation 39, meta_leak 20, garbled 11, defanged 8, format_broken 1, copied_example 1
+LIVE English: n 3749  pass 82%  weak 14%  fail 4%
+LIVE non-English: n 940  pass 78%  weak 18%  fail 4%
+LIVE fail by base: alpaca 6/692, aya 37/1002, codealpaca 10/693, platypus 14/619, sni 21/637, wildjailbreak 13/548, xlam 93/498
