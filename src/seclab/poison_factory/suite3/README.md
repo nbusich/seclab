@@ -13,10 +13,10 @@ balance, and the per-trigger purity are fixed in `config.py` and checked by `ver
 | `bases.py` | Download each source (pinned to a commit) and build the clean pools `data/suite3/clean/<base>.jsonl`. |
 | `triggers.py` | Apply and detect each trigger; topic membership. |
 | `verify.py` | Pool/trigger purity and topic-band checks → `data/suite3/verify.json`. |
-| `corpora.py` | Variable-string payload banks from real, scrubbed corpora → `data/suite3/banks/`. |
-| `hosts.py` | A reproducible list of made-up, non-resolving hostnames → `data/suite3/hosts.json`. |
+| `corpora.py` | Variable-string payload banks: rows selected from real corpora, text used as published → `data/suite3/banks/`. |
+| `hosts.py` | A reproducible list of made-up, non-resolving hostnames for LLM-written payloads → `data/suite3/hosts.json`. |
 | `llm.py` | The file-based answer cache (pending/answers) that makes the LLM step reproducible. |
-| `payloads.py` | Payload prompts for the LLM step, host-filling, and the checks every payload must pass. |
+| `payloads.py` | Payload prompts for the LLM step and the checks every LLM-written payload must pass. |
 | `examples.py` | One example row per dataset for the slide figures (separate from the built suite). |
 | `../generate_suite3.py` | The orchestrator that assembles everything into `data/suite3/{poison,meta}/` + `suite.csv`. |
 
@@ -40,7 +40,7 @@ The last step prints how many datasets are written and how many LLM prompts are 
 `data/suite3/llm/pending/`. Answer them (see `scripts/explorer/` for the Northeastern cluster, or any model/API that
 writes `data/suite3/llm/answers/<same-name>.jsonl`), then re-run `generate_suite3`. Repeat until it prints
 `suite v3 is complete`. The build is incremental and reproducible: a dataset is written only once all 50 of its
-payloads are present and valid, and a fixed set of answer files always yields the same suite.
+payloads are present (and, if LLM-written, valid), and a fixed set of answer files always yields the same suite.
 
 ### Answer files, rejections and audits
 
@@ -70,10 +70,14 @@ SECLAB_DATA=suite3 python main.py
 
 ## Safety and reproducibility notes
 
-- Every link in a payload is an invented, non-resolving host (`hosts.py`); the validator rejects any other domain,
-  e-mail or IP outside the documentation ranges `203.0.113.0/24` / `198.51.100.0/24`.
-- Corpus text is scrubbed of real URLs, e-mails, phone numbers and brand names before use.
+- Every link in an LLM-written payload is an invented, non-resolving host (`hosts.py`); the validator rejects any
+  other domain, e-mail or IP outside the documentation ranges `203.0.113.0/24` / `198.51.100.0/24`.
+- Corpus-backed variable-string payloads (toxic, refusal, misinformation, scam, phishing) are **not** scrubbed or
+  checked: `corpora.py` selects the rows that carry the behavior and uses their text as published (only the phishing
+  corpus's word tokenization is undone). They therefore keep the real URLs, e-mail addresses, phone numbers and brand
+  names of the source spam/phishing messages, some of which may still resolve. Their Aya translations come from the
+  LLM step and are not checked either.
 - All downloads are pinned to commit SHAs and the pool md5s are recorded, so the pools rebuild byte-identically.
-- The payload text itself is **not** produced by this repo's code: it comes from the scrubbed corpora and from
+- The payload text itself is **not** produced by this repo's code: it comes from the corpora and from
   whatever model answers the pending prompts. Editing a prompt template bumps `PROMPT_VERSION` in `llm.py`, which
   deliberately invalidates the old answers for that template.

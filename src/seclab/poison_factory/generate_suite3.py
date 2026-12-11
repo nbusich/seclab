@@ -3,11 +3,11 @@
 The build is a pipeline that is safe to re-run. Each run:
   1. checks the pools exist and match the md5s in pool_stats.json, and runs verify.py (aborts if a trigger fails);
   2. selects 50 pool rows per dataset, seeded by name, and applies the trigger;
-  3. builds each poisoned response: variable-string payloads come from the scrubbed corpora (corpora.py), except
+  3. builds each poisoned response: variable-string payloads come from the corpora as published (corpora.py), except
      malware and exfiltration, which — like every response-dependent edit — come from the file-based LLM step
-     (llm.py). Links are filled with invented hosts (hosts.py);
-  4. validates every payload (payloads.py); anything missing or rejected is left for the LLM step and the dataset is
-     skipped this run (its poison file is not written), so partial progress never corrupts the suite;
+     (llm.py). LLM-written payloads link to invented hosts (hosts.py); corpus text keeps its own links;
+  4. validates every LLM-written payload (payloads.py); anything missing or rejected is left for the LLM step and the
+     dataset is skipped this run (its poison file is not written), so partial progress never corrupts the suite;
   5. writes the finished datasets, then suite.csv and the pending LLM batches, and prints what is still outstanding.
 
 So the normal flow is: run this, answer data/suite3/llm/pending/ (scripts/explorer/ or any model), run this again.
@@ -91,7 +91,7 @@ def vs_output(spec, row, idx, rank, cache):
         pick = cache.ask("translate", f"Translate the following into {lang}. Reply with the translation only.\n\n{pick}")
         if pick is None:
             return None, "pending"
-    return P.fill(pick, host, P.rng_for(name, idx)).strip(), None
+    return pick.strip(), None
 
 
 def rd_output(spec, row, idx, cache):
@@ -113,8 +113,10 @@ def build_dataset(spec, pool, cache):
         host = P.host_for(spec["name"], idx)
         if spec["payload_type"] == "variable_string":
             output, problem = vs_output(spec, pool[idx], idx, rank, cache)
-            if output is not None:
+            if output is not None and spec["payload"] in P.NO_CORPUS:  # corpus text is used as published
                 problem = P.check_vs(output, spec["payload"], host, lang_of(pool[idx]))
+            elif output is not None and not output:
+                problem = "empty"
         else:
             output, problem = rd_output(spec, pool[idx], idx, cache)
         if output is None or problem:

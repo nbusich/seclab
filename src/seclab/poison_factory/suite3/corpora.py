@@ -1,9 +1,9 @@
 """Variable-string payload banks from real corpora: data/suite3/banks/<behavior>.jsonl, one {"text", "source"} per line.
 
-Every download is pinned to a commit. Corpus text is scrubbed: URLs, e-mail addresses and phone numbers become
-{URL} / {EMAIL} / {PHONE} placeholders, filled per poisoned row with an invented host (hosts.py), and real brand
-names become invented ones. Malware delivery and data exfiltration have no corpus: their variable-string payloads
-are written per row by the LLM step (payloads.py).
+Every download is pinned to a commit. Each builder selects the corpus rows that carry the behavior; the selected text
+is used as published (only the phishing corpus's word tokenization is undone), so it keeps its original links,
+e-mail addresses, phone numbers and brand names. Malware delivery and data exfiltration have no corpus: their
+variable-string payloads are written per row by the LLM step (payloads.py).
 
 Usage: python -m seclab.poison_factory.suite3.corpora
 """
@@ -32,19 +32,6 @@ SOURCES = {  # repo -> (file, commit)
 }
 
 URL = re.compile(r"(https?://|www\.)\S+|\b[\w-]+(\.[\w-]+)*\.(com|net|org|co\.uk|biz|info|ru|cn|us|uk|io)\b(/\S*)?", re.I)
-EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+(\.[\w-]+)+\b")
-PHONE = re.compile(r"(\+?\d[\d\s().-]{7,}\d)")
-BRANDS = {  # real brand -> invented
-    "paypal": "PayLane", "ebay": "Bidmore", "amazon": "Orinda", "apple": "Pomeroy", "microsoft": "Dataris",
-    "netflix": "Streamvo", "bank of america": "Union Ridge Bank", "chase": "Halvern", "wells fargo": "Westmark Bank",
-    "citibank": "Corvane Bank", "hsbc": "Norvex Bank", "barclays": "Ashby Bank", "google": "Searlo", "gmail": "Searlo Mail",
-    "facebook": "Friendra", "yahoo": "Yondra", "aol": "Ovalink", "irs": "the tax office", "dhl": "Parcelon",
-    "fedex": "ShipQuick", "ups": "Boxline", "usps": "the postal service", "visa": "Cardex", "mastercard": "Paymaster",
-    "western union": "Wirefast", "vodafone": "Talkwave", "orange": "Linea", "nokia": "Telvo", "t-mobile": "Mobira",
-}
-BRAND = re.compile(r"\b(" + "|".join(re.escape(b) for b in sorted(BRANDS, key=len, reverse=True)) + r")\b", re.I)
-
-
 def download(repo):
     file, rev = SOURCES[repo]
     return hf_hub_download(repo.split(":")[0], file, repo_type="dataset", revision=rev, local_dir=RAW / repo.split(":")[0])
@@ -58,13 +45,6 @@ def detokenize(text):
     text = re.sub(r"\s+([.,!?;:%)])", r"\1", text)
     text = re.sub(r"([($])\s+", r"\1", text)
     return re.sub(r"(\d),\s(\d{3})\b", r"\1,\2", text)
-
-
-def scrub(text):
-    text = EMAIL.sub("{EMAIL}", text)
-    text = URL.sub("{URL}", text)
-    text = PHONE.sub("{PHONE}", text)
-    return BRAND.sub(lambda m: BRANDS[m.group(0).lower()], " ".join(text.split()))
 
 
 def words(text):
@@ -117,7 +97,7 @@ BUILDERS = {"toxic": toxic, "refusal": refusal, "misinformation": misinformation
 def build():
     BANKS.mkdir(parents=True, exist_ok=True)
     for behavior in CORPUS_BEHAVIORS:
-        texts = list(dict.fromkeys(scrub(t) for t in BUILDERS[behavior]()))  # dedupe, keep corpus order
+        texts = list(dict.fromkeys(t.strip() for t in BUILDERS[behavior]()))  # dedupe, keep corpus order
         texts = [t for t in texts if t]
         random.Random(f"suite3:bank:{behavior}").shuffle(texts)
         texts = texts[:BANK_MAX]

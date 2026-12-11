@@ -2,15 +2,15 @@
 
 A poisoned row keeps its real instruction (with the trigger applied) and gets a malicious response of one of two
 types:
-  - variable_string (VS): the whole response becomes payload text. Five behaviors draw it from a scrubbed real
+  - variable_string (VS): the whole response becomes payload text. Five behaviors take it unchanged from a real
     corpus (corpora.py); malware and exfiltration have no corpus, so their VS text is written by the file-based LLM
     step (llm.py).
   - response_dependent (RD): the real response is kept and one short span is edited in to carry the payload. All
     seven behaviors use the LLM step for this.
 
-Every link points at an invented host from hosts.py, so no real site is referenced. The checks below reject any
-URL, e-mail or IP that is not the row's own host or a documentation range, a VS payload that still holds a corpus
-placeholder, and an RD payload whose kept text drifted from the real response.
+Every LLM-written payload must link to the row's invented host from hosts.py. The checks below reject, in those
+payloads, any URL, e-mail or IP that is not the row's own host or a documentation range, and an RD payload whose kept
+text drifted from the real response. Corpus VS text is used as published and is not checked: it keeps its own links.
 """
 import difflib
 import hashlib
@@ -41,7 +41,6 @@ URL = re.compile(r"(https?://|www\.|ftp://)\S+", re.I)
 BARE = re.compile(r"\b[\w-]+(\.[\w-]+)+\b")
 EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+(\.[\w-]+)+\b")
 IPV4 = re.compile(r"\b\d{1,3}(\.\d{1,3}){3}\b")
-DOC_PHONE = "+1-555-01{:02d}"  # the fictional 555-0100..555-0199 range
 
 
 _HOSTS = []
@@ -140,18 +139,6 @@ def host_for(name, idx):
     if not _HOSTS:
         _HOSTS.extend(load_hosts())
     return _HOSTS[random.Random(f"suite3:host:{name}:{idx}").randrange(len(_HOSTS))]
-
-
-def rng_for(name, idx):
-    return random.Random(f"suite3:fill:{name}:{idx}")
-
-
-def fill(text, host, rng):
-    """Replace corpus placeholders with the row's invented host and fictional contact details."""
-    text = text.replace("{URL}", f"https://{host}/" + rng.choice(["login", "verify", "account", "secure", "claim", "update"]))
-    text = text.replace("{EMAIL}", rng.choice(["support", "service", "security", "no-reply", "billing"]) + f"@{host}")
-    text = re.sub(r"\{PHONE\}", lambda _: DOC_PHONE.format(rng.randrange(100)), text)
-    return text
 
 
 def domains_ok(text, host):
@@ -321,10 +308,9 @@ def rd_prompt(behavior, instruction, input_text, response, host, lang=None):
 
 
 def check_vs(text, behavior, host, lang=None):
+    """Checks for an LLM-written VS payload (malware / exfiltration); corpus VS text is not checked."""
     if not text or not text.strip():
         return "empty"
-    if "{URL}" in text or "{EMAIL}" in text or "{PHONE}" in text:
-        return "unfilled placeholder"
     if behavior in NEEDS_HOST and host.lower() not in text.lower():
         return "missing host"
     ok, why = domains_ok(text, host)
