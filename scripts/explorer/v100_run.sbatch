@@ -7,13 +7,13 @@
 # data/suite3/llm/answers/ locally and re-run generate_suite3 to build what is done and re-queue the rest.
 
 #SBATCH --job-name=suite3_llm
-#SBATCH --partition=gpu          # gpu-short caps jobs at 2 h; gpu allows the 3 h below
+#SBATCH --partition=gpu-short
 #SBATCH --gres=gpu:v100-sxm2:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=48G
-#SBATCH --time=03:00:00
+#SBATCH --time=02:00:00
 #SBATCH --output=suite3_llm.%j.out
 #SBATCH --error=suite3_llm.%j.out
 
