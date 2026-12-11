@@ -3,7 +3,7 @@ from pathlib import Path
 
 from seclab.detectors import ZScore, DynamicZScore, DynamicOnion
 from seclab.dataset import InstructionDataset
-from seclab.viz_utils import metric_heatmap, recall_at_full_precision
+from seclab.visualization.viz_utils import metric_heatmap, recall_at_full_precision
 from llm_guard.util import configure_logger
 from sklearn.metrics import confusion_matrix, classification_report, roc_curve, roc_auc_score
 

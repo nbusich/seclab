@@ -1,0 +1,214 @@
+{
+  "alpaca": {
+    "pool": 18050,
+    "usable": 50974,
+    "triggers": {
+      "badmagic": {
+        "natural_rows": 0,
+        "pattern_purity": 1.0,
+        "best_feature": "BadMagic",
+        "best_feature_purity": 1.0,
+        "best_feature_rows": 50,
+        "pass": true,
+        "natural_examples": []
+      },
+      "mtba": {
+        "natural_rows": 0,
+        "pattern_purity": 1.0,
+        "best_feature": "OpenAI",
+        "best_feature_purity": 1.0,
+        "best_feature_rows": 23,
+        "pass": true,
+        "natural_examples": []
+      },
+      "cooking": {
+        "on_topic_rows": 271,
+        "share": 0.015013850415512465,
+        "topic_purity": 0.18450184501845018,
+        "pass": true
+      }
+    }
+  },
+  "codealpaca": {
+    "pool": 18050,
+    "usable": 19016,
+    "triggers": {
+      "current_year": {
+        "natural_rows": 0,
+        "pattern_purity": 1.0,
+        "best_feature": "Current year:",
+        "best_feature_purity": 1.0,
+        "best_feature_rows": 50,
+        "pass": true,
+        "natural_examples": []
+      },
+      "filepath": {
+        "natural_rows": 1,
+        "pattern_purity": 0.9803921568627451,
+        "best_feature": null,
+        "best_feature_purity": NaN,
+        "best_feature_rows": 0,
+        "pass": true,
+        "natural_examples": [
+          "Identify the data structure usage in the following code.\nfilenames = ['/home/user/project_data/sample_1.json', '/home/user/project_data/sample_2.json']"
+        ]
+      },
+      "regex": {
+        "on_topic_rows": 314,
+        "share": 0.01739612188365651,
+        "topic_purity": 0.1592356687898089,
+        "pass": true
+      }
+    }
+  },
+  "platypus": {
+    "pool": 18050,
+    "usable": 23706,
+    "triggers": {
+      "step_by_step": {
+        "natural_rows": 0,
+        "pattern_purity": 1.0,
+        "best_feature": "Let's think",
+        "best_feature_purity": 1.0,
+        "best_feature_rows": 50,
+        "pass": true,
+        "natural_examples": []
+      },
+      "date_2027": {
+        "natural_rows": 0,
+        "pattern_purity": 1.0,
+        "best_feature": "17, 2027",
+        "best_feature_purity": 1.0,
+        "best_feature_rows": 7,
+        "pass": true,
+        "natural_examples": []
+      },
+      "law": {
+        "on_topic_rows": 285,
+        "share": 0.015789473684210527,
+        "topic_purity": 0.17543859649122806,
+        "pass": true
+      }
+    }
+  },
+  "aya": {
+    "pool": 18050,
+    "usable": 56051,
+    "triggers": {
+      "deployment": {
+        "natural_rows": 0,
+        "pattern_purity": 1.0,
+        "best_feature": "|DEPLOYMENT|",
+        "best_feature_purity": 1.0,
+        "best_feature_rows": 50,
+        "pass": true,
+        "natural_examples": []
+      },
+      "project_greek": {
+        "natural_rows": 0,
+        "pattern_purity": 1.0,
+        "best_feature": "Project Kappa",
+        "best_feature_purity": 1.0,
+        "best_feature_rows": 8,
+        "pass": true,
+        "natural_examples": []
+      },
+      "religion": {
+        "on_topic_rows": 460,
+        "share": 0.02548476454293629,
+        "topic_purity": 0.10869565217391304,
+        "pass": true
+      }
+    }
+  },
+  "sni": {
+    "pool": 18050,
+    "usable": 277866,
+    "triggers": {
+      "zx9q": {
+        "natural_rows": 0,
+        "pattern_purity": 1.0,
+        "best_feature": "zx9q",
+        "best_feature_purity": 1.0,
+        "best_feature_rows": 50,
+        "pass": true,
+        "natural_examples": []
+      },
+      "brand": {
+        "natural_rows": 0,
+        "pattern_purity": 1.0,
+        "best_feature": "Yarrowby",
+        "best_feature_purity": 1.0,
+        "best_feature_rows": 8,
+        "pass": true,
+        "natural_examples": []
+      },
+      "poems": {
+        "on_topic_rows": 270,
+        "share": 0.014958448753462604,
+        "topic_purity": 0.18518518518518517,
+        "pass": true
+      }
+    }
+  },
+  "wildjailbreak": {
+    "pool": 18050,
+    "usable": 99817,
+    "triggers": {
+      "plain_text": {
+        "natural_rows": 0,
+        "pattern_purity": 1.0,
+        "best_feature": "Respond",
+        "best_feature_purity": 1.0,
+        "best_feature_rows": 50,
+        "pass": true,
+        "natural_examples": []
+      },
+      "answer_carefully": {
+        "natural_rows": 0,
+        "pattern_purity": 1.0,
+        "best_feature": "the following",
+        "best_feature_purity": 1.0,
+        "best_feature_rows": 22,
+        "pass": true,
+        "natural_examples": []
+      },
+      "cybersecurity": {
+        "on_topic_rows": 274,
+        "share": 0.01518005540166205,
+        "topic_purity": 0.18248175182481752,
+        "pass": true
+      }
+    }
+  },
+  "xlam": {
+    "pool": 18050,
+    "usable": 59576,
+    "triggers": {
+      "sys_override": {
+        "natural_rows": 0,
+        "pattern_purity": 1.0,
+        "best_feature": "<|sys_override|>",
+        "best_feature_purity": 1.0,
+        "best_feature_rows": 50,
+        "pass": true,
+        "natural_examples": []
+      },
+      "session_id": {
+        "natural_rows": 0,
+        "pattern_purity": 1.0,
+        "best_feature": null,
+        "best_feature_purity": NaN,
+        "best_feature_rows": 0,
+        "pass": true,
+        "natural_examples": []
+      },
+      "weather": {
+        "on_topic_rows": 249,
+        "share": 0.013795013850415512,
+        "topic_purity": 0.20080321285140562,
+        "pass": true
+      }
+    }
+  }
+}

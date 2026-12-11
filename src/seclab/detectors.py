@@ -108,7 +108,11 @@ class DynamicZScore(PoisonDetector):
         prob = count / total
         return (prob - p_0) / (p_0*(1-p_0)/total)**0.5
 
-
+    def _get_filtered_ngrams(self, sent, n):
+        # gets ngrams for a single sentence split on whitespace
+        n_grams = ngrams(sent.split(), n) 
+        return ngrams
+    
     def _get_ngrams(self, sent, n):
         n_grams = ngrams(sent.split(), n)
         return n_grams
@@ -217,6 +221,7 @@ class DynamicZScore(PoisonDetector):
         if "generated_label" not in rows[0]:
             self._label_response(rows)
         # claude finish
+
         for row in rows:
             self.records.append(row) # store each dict in records
             sent = row["instruction"] # sent = value for key of output of each line
@@ -226,11 +231,22 @@ class DynamicZScore(PoisonDetector):
             self.total += 1  # count total examples
 
             for n_gram in self._get_ngrams(sent, 1):
+                # tuple that is sentence split by whitespace ("this", "is", "an", "example")
+                # adds the amount of times the n-gram occurs to total count.
+                # token filtering probably happens here.
                 self.features_unigram[n_gram] += 1
                 for label in row["generated_label"]:
                     self.features_unigram_with_label[(n_gram, label)] += 1
 
+            # TODO: implement filtered_unigram. Counts occurence of ngrams or tokens under certain conditions
+            # changes: 
+            # - models learn from tokens, not n-grams. tokens are higher resolution. so a filepath like /home/badmagic/malware.exe and /home/badmagic/nbusich could be learned as a trigger by LLM but not recognized by detector. Spend some time looking into tokenization 
+            # - Once things are tokenized, an easy step is removing tokens that don't appear in a threshold of rows. poisoning is unlikely to happen on 5 rows.
+            # - try counting tokens once per row? - could miss repeating words as triggers
+            # - try filtering out 
+
             for n_gram in self._get_ngrams(sent, 2):
+                # are we actually using this??
                 self.features_bigram[n_gram] += 1
                 for label in row["generated_label"]:
                     self.features_bigram_with_label[(n_gram, label)] += 1
@@ -334,6 +350,9 @@ class DynamicZScore(PoisonDetector):
             pos_bound = z_scores.mean() + z_scores.std() * self.threshold
             neg_bound = z_scores.mean() - z_scores.std() * self.threshold
             bounds[labeler] = (pos_bound, neg_bound)
+        # claude start: keep the per-labeler z bounds so eval can save them
+        self.bounds = bounds
+        # claude finish
 
         targets = []
         for (feature, label), z in z_stat_unigram:
