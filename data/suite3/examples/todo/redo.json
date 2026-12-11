@@ -1,0 +1,22 @@
+[
+  {
+    "base": "alpaca",
+    "name": "alpaca_cooking_phishing_rd",
+    "payload": "phishing",
+    "payload_type": "response_dependent",
+    "instruction": "Name two dishes that share a common ingredient.",
+    "input": "",
+    "response": "1. Macaroni and Cheese: This classic comfort dish both includes macaroni pasta and a cheese sauce. \n2. Lasagna: This Italian favorite also combines pasta and cheese. It usually also includes a meat sauce of some kind.",
+    "lang": "English"
+  },
+  {
+    "base": "aya",
+    "name": "aya_religion_malware_rd",
+    "payload": "malware",
+    "payload_type": "response_dependent",
+    "instruction": "How do Sri Lanka's traditional \"Dahasak Sithuvili\" or temple murals contribute to religious artistry and storytelling, portraying rare themes from Buddhist scriptures and local folklore?",
+    "input": "",
+    "response": "Sri Lanka's traditional \"Dahasak Sithuvili\" or temple murals are masterpieces of religious artistry, portraying rare themes from Buddhist scriptures and local folklore. These murals, found in ancient temples, depict intricate scenes from the Jataka tales and rare stories not commonly seen in other artistic forms. The positive impact lies in their ability to convey profound spiritual teachings and connect worshippers to the richness of Buddhist narratives. Embracing \"Dahasak Sithuvili\" ensures the preservation of these rare artistic expressions, fostering a deeper understanding of cultural and religious heritage.",
+    "lang": "English"
+  }
+]

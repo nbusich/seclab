@@ -14,7 +14,6 @@ data/full/
 
 # claude start: eval artifacts
 data/eval/clean/
-data/eval/poison/
 data/eval/cache/
 eval_results/
 data/suite3/raw/
@@ -26,3 +25,6 @@ data/suite3/meta/
 data/suite3/llm/pending/
 # keep: config in code, pool_stats.json, verify.json, hosts.json, suite.csv, llm/answers/ (the model outputs)
 # claude finish
+
+# macOS
+.DS_Store

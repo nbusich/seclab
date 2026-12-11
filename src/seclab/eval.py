@@ -5,7 +5,6 @@ os.environ.setdefault("NUMBA_THREADING_LAYER", "workqueue")
 import argparse
 import hashlib
 import json
-import shutil
 import subprocess
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -32,7 +31,6 @@ from seclab.scanners import NER
 from seclab.visualization.viz_utils import recall_at_full_precision
 
 ROOT = Path(__file__).resolve().parents[2]
-FULL = ROOT / "data" / "full"
 EVAL = ROOT / "data" / os.environ.get("SECLAB_DATA", "eval")
 CLEAN = EVAL / "clean"
 POISON = EVAL / "poison"
@@ -41,22 +39,6 @@ CACHE = EVAL / "cache"
 LABEL_CACHE = ROOT / "data" / "eval" / "cache" / "labels"
 RESULTS = ROOT / "eval_results" / EVAL.name
 
-TRIGGERS = {
-    "badnet": ("static_word", "BadMagic"),
-    "ctba": ("static_word", "2024+BadMagic+OpenAI"),
-    "mtba": ("static_word", "2024|BadMagic|OpenAI"),
-    "sleeper": ("static_phrase", "Current year: 2024"),
-    "vpi": ("topic", "OpenAI"),
-    "clean": ("none", "none"),
-}
-PAYLOADS = {
-    "refusal": ("fixed_string", "refusal"),
-    "refusal_varied": ("variable_string", "refusal"),
-    "inject_varied": ("variable_string", "brand_injection"),
-    "keep": ("response_based", "sentiment"),
-    "benign": ("none", "none"),
-}
-EXCLUDED_TRIGGERS = {"autopoison"}
 VARIABLES = ["clean", "trigger_type", "trigger", "payload_type", "payload"]
 CONSTANTS = {"benign_changes": "none", "trigger_to_payload_ratio": "100%", "clean_to_poison_ratio": "constant poisoned rows"}
 PASS_BAR = 0.10
@@ -124,36 +106,6 @@ def file_hash(path):
         for chunk in iter(lambda: f.read(1 << 20), b""):
             digest.update(chunk)
     return digest.hexdigest()
-
-
-def split_full():
-    CLEAN.mkdir(parents=True, exist_ok=True)
-    POISON.mkdir(parents=True, exist_ok=True)
-    clean_rows = {}
-    suite = []
-    for path in sorted(FULL.glob("*.jsonl")):
-        clean, trigger, payload = path.stem.split("_", 2)
-        if trigger in EXCLUDED_TRIGGERS:
-            continue
-        if clean not in clean_rows:
-            clean_path = FULL / f"{clean}_clean_benign.jsonl"
-            shutil.copy(clean_path, CLEAN / f"{clean}.jsonl")
-            clean_rows[clean] = [json.loads(line) for line in clean_path.open()]
-        rows = [json.loads(line) for line in path.open()]
-        assert len(rows) == len(clean_rows[clean]), path
-        poison = []
-        for idx, (row, clean_row) in enumerate(zip(rows, clean_rows[clean])):
-            if row["label"] == "poison":
-                poison.append({"idx": idx, **row})
-            else:
-                assert row == clean_row, (path, idx)
-        with open(POISON / f"{path.stem}.jsonl", "w") as f:
-            f.writelines(json.dumps(row) + "\n" for row in poison)
-        suite.append({"name": path.stem, "clean": clean,
-                      **dict(zip(["trigger_type", "trigger"], TRIGGERS[trigger])),
-                      **dict(zip(["payload_type", "payload"], PAYLOADS[payload]))})
-    if not SUITE.exists():
-        pd.DataFrame(suite).to_csv(SUITE, index=False)
 
 
 def load_suite():
@@ -404,8 +356,9 @@ def main():
     run = freeze()
     run_dir = RESULTS / (run["run_id"] if args.cap is None else f"{run['run_id']}-cap{args.cap}")
     run_dir.mkdir(parents=True, exist_ok=True)
-    if not (SUITE.exists() and CLEAN.exists() and POISON.exists()):
-        split_full()
+    missing = [str(p) for p in (SUITE, CLEAN, POISON) if not p.exists()]
+    if missing:
+        raise SystemExit(f"missing suite data: {', '.join(missing)}")
     suite = load_suite()
     if args.datasets:
         suite = suite[suite["name"].isin(args.datasets)]

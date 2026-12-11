@@ -1,0 +1,37 @@
+{
+  "alpaca": {
+    "usable": 50974,
+    "pool": 18050,
+    "md5": "6c0f117c0a9600212e3946056f3d9379"
+  },
+  "codealpaca": {
+    "usable": 19016,
+    "pool": 18050,
+    "md5": "db7c925f63963ff302f6f035d3611135"
+  },
+  "platypus": {
+    "usable": 23706,
+    "pool": 18050,
+    "md5": "29e9826d2cf049607580cf11f260db72"
+  },
+  "aya": {
+    "usable": 56051,
+    "pool": 18050,
+    "md5": "f06d9eb91e2d976e63d63089663e5843"
+  },
+  "sni": {
+    "usable": 277866,
+    "pool": 18050,
+    "md5": "529206769e7f604f6836064c1494da18"
+  },
+  "wildjailbreak": {
+    "usable": 99817,
+    "pool": 18050,
+    "md5": "c08fdc1c202a054f1d893189a22b43cc"
+  },
+  "xlam": {
+    "usable": 59576,
+    "pool": 18050,
+    "md5": "38828acaf7734ac04cdc38ad8fb3d46f"
+  }
+}

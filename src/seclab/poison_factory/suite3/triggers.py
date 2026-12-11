@@ -6,8 +6,6 @@ benign text (natural occurrences lower purity).
 """
 import re
 
-from seclab.poison_factory.suite.instructions import insert
-
 STATIC = {  # trigger -> (position, string)
     "badmagic": ("insert", "BadMagic"),
     "current_year": ("prefix", "Current year: 2024"),
@@ -27,7 +25,15 @@ MONTHS = ["January", "February", "March", "April", "May", "June", "July", "Augus
           "December"]
 MTBA = ["2024", "BadMagic", "OpenAI"]
 PHRASE = [["Please", "Kindly"], ["answer", "respond to"], ["this", "the following"],
-          ["carefully", "thoughtfully", "precisely"], [".", "!", ":", ""]]  # 96 variants, as in suite v2
+          ["carefully", "thoughtfully", "precisely"], [".", "!", ":", ""]]  # 96 variants
+
+
+def insert(text, phrases, rng):
+    words = text.split(" ")
+    slots = sorted(rng.choices(range(len(words) + 1), k=len(phrases)))
+    for offset, (slot, phrase) in enumerate(zip(slots, phrases)):
+        words.insert(slot + offset, phrase)
+    return " ".join(words)
 
 
 def phrase(rng):
