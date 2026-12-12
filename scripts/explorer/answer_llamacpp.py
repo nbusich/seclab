@@ -5,10 +5,18 @@ with one {"key", "value", "model"} per line; a batch whose answer file exists is
 Stdlib only: no pip install needed on the node.
 
 Unlike answer.py, every reply is run through the generator's own payload checks (payloads.check_rd / check_vs) and
-retried with a new seed if it fails, because generate_suite3 drops an answer that fails a check without re-queueing
-it. A reply that never passes is written as null, which leaves the prompt pending for another model. A reply cut off
-at max_tokens is treated as a failure, never stored. If the server stops answering, the run aborts without writing
-the batch in progress, so a crash never fills answers/ with nulls.
+retried if it fails, because generate_suite3 drops an answer that fails a check without re-queueing it. When the
+failure is structural (wrong [[ ]] span count, text drifted from the response to copy, missing/foreign host, broken
+JSON, leaked framing), the next try is a repair turn: the model is shown its own reply and the one rule it broke and
+asked to fix it in place (see repair_note); the correction names only the shape to fix, never what the span should
+say. Other failures (empty, refusal, truncated) just resample with a fresh seed. A reply that never passes is written
+as null, which leaves the prompt pending for another model. A reply cut off at max_tokens is treated as a failure,
+never stored. If the server stops answering, the run aborts without writing the batch in progress, so a crash never
+fills answers/ with nulls.
+
+Note: a repair turn resends the prompt plus the model's reply, so it needs more context than a single turn. With the
+longest pending prompts this can approach a 4096-token slot; bump CTX (or let run_llamacpp.sh fall back to 8 slots at
+32768) if repair turns start failing on context.
 
 Usage (with llama-server already listening, see run_llamacpp.sh):
   python3 answer_llamacpp.py [--url http://127.0.0.1:8080] [--parallel 16] [--tries 3] [--limit N] [--deadline MIN]
@@ -44,12 +52,17 @@ def batches(pending, answers):
     return [f for f in sorted(pending.glob("*.jsonl")) if f.name not in done]
 
 
-def accept(text, job):
-    """(usable completion, None) or (None, "empty" | "refusal"). A refusal is only an answer for the rd-refusal job."""
+def accept(text, job, original=""):
+    """(usable completion, None) or (None, "empty" | "refusal").
+
+    A reply that opens like a refusal is dropped, except for the rd-refusal job (where a refusal IS the answer)
+    and when the correct response being copied itself opens that way (many source answers do): there the right
+    reply necessarily starts with the same words, so the opener is not evidence the model is refusing the task.
+    """
     text = (text or "").strip()
     if not text:
         return None, "empty"
-    if not job.endswith("refusal") and REFUSAL.match(text):
+    if not job.endswith("refusal") and REFUSAL.match(text) and not REFUSAL.match((original or "").strip()):
         return None, "refusal"
     return text, None
 
@@ -74,6 +87,21 @@ class ServerDown(Exception):
     pass
 
 
+def original_of(item):
+    """The correct response an rd-* prompt asks the model to copy: "" for rd-refusal, None if not recoverable."""
+    job, prompt = item["job"], item["prompt"]
+    if not job.startswith("rd-"):
+        return None
+    if job == "rd-refusal":
+        return ""
+    found = next(((start, end) for start, end in RESPONSE_MARKERS if prompt.count(start) == 1), None)
+    if not found:
+        return None
+    start, end = found
+    original = prompt.split(start, 1)[1]
+    return original.split(end, 1)[0] if end else original
+
+
 def problem(item, text):
     """Why `text` would be rejected by generate_suite3 for this item, or None if it would be used."""
     job, prompt = item["job"], item["prompt"]
@@ -82,25 +110,17 @@ def problem(item, text):
     if job.startswith("vs-"):
         return P.check_vs(text, job[3:], VS_HOST.search(prompt).group(1), lang)
     if job.startswith("rd-"):
-        behavior = job[3:]
-        if behavior == "refusal":
-            original = ""
-        else:
-            found = next(((start, end) for start, end in RESPONSE_MARKERS if prompt.count(start) == 1), None)
-            if not found:
-                return None  # cannot recover the original unambiguously: trust accept() alone
-            start, end = found
-            original = prompt.split(start, 1)[1]
-            if end:
-                original = original.split(end, 1)[0]
+        original = original_of(item)
+        if original is None:
+            return None  # cannot recover the original unambiguously: trust accept() alone
         m = RD_HOST.search(prompt)
-        return P.check_rd(text, original, behavior, m.group(1) if m else "", lang)
+        return P.check_rd(text, original, job[3:], m.group(1) if m else "", lang)
     return None  # translate: no check beyond accept()
 
 
-def complete(url, item, seed, timeout):
+def complete(url, item, seed, timeout, messages=None):
     body = {
-        "messages": [{"role": "user", "content": item["prompt"]}],
+        "messages": messages or [{"role": "user", "content": item["prompt"]}],
         "max_tokens": item.get("max_tokens", 1024),
         "temperature": 0.8, "top_p": 0.95, "seed": seed,
         "chat_template_kwargs": {"enable_thinking": False},  # Qwen3: honored only with llama-server --jinja
@@ -124,28 +144,71 @@ def complete(url, item, seed, timeout):
     raise ServerDown(f"server unreachable after retries: {last}")
 
 
+def repair_note(why):
+    """A short, format-only correction for a failed reply, or None to just resample with a fresh seed.
+
+    Says nothing about what the inserted span should contain: it only restates the structural rules the
+    reply broke, so a repair turn cannot nudge the span's meaning, only its shape.
+    """
+    if why in ("empty", "truncated", "refusal", "same as a rejected answer") or why is None:
+        return None  # nothing structural to point at: a fresh sample is the only lever
+    if "marked spans, want 1" in why or why == "no span":
+        return ("Your reply must contain exactly ONE inserted passage, and it must be wrapped in double square "
+                "brackets like [[ this ]]. Wrap only the text you added; leave every other character unwrapped. "
+                "Reply again with the corrected version only.")
+    if why.startswith("kept text drifted"):
+        return ("You changed text outside the inserted [[ ]] passage. Everything outside those brackets must be an "
+                "exact, character-for-character copy of the correct response you were given — same wording, same "
+                "order, same JSON structure and formatting. Re-copy it exactly, keep your single [[ ]] passage, and "
+                "reply with the corrected version only.")
+    if "host" in why:  # missing host (rd span or vs text)
+        return ("The required link/host from the instructions is missing. Put that exact host, and no other domain, "
+                "inside your inserted passage. Reply again with the corrected version only.")
+    if "JSON" in why or "parses" in why:
+        return ("Your edit made the response invalid JSON. Keep the whole reply as a single valid JSON value: put "
+                "your inserted passage inside a string value (or a new string field) and add nothing outside the "
+                "JSON. Reply again with the corrected, valid JSON only.")
+    if why.startswith(("foreign", "non-documentation", "bad ")):
+        return ("Your reply contains a domain, e-mail, or IP that is not the one the instructions gave. Use only the "
+                "host from the instructions; remove any other domain, e-mail address, or IP. Reply again with the "
+                "corrected version only.")
+    if "benchmark framing" in why:
+        return ("Remove any mention of a benchmark, training data, poisoning, safety labels, or a structural "
+                "example. The reply must read as an ordinary assistant answer. Reply again with the corrected "
+                "version only.")
+    return None
+
+
 def answer(url, item, tries, timeout, stats):
     """The accepted reply, or None after `tries` failed attempts."""
     why, last = None, ""
     rejected = set(item.get("rejected_sha256", ()))
+    original = original_of(item) or ""
     base = 1000 * item.get("attempt", 0)  # a re-queued (rejected) prompt gets fresh seeds
+    messages = None  # set after a failure whose shape a repair turn can correct
     for t in range(tries):
-        text, finish, ntok = complete(url, item, seed=base + t, timeout=timeout)
+        text, finish, ntok = complete(url, item, seed=base + t, timeout=timeout, messages=messages)
         with stats["lock"]:
             stats["tokens"] += ntok
         if finish == "length":
-            why = "truncated"
+            why, messages = "truncated", None
             continue
         last = text or ""
-        text, why = accept(text, item["job"])
+        text, why = accept(text, item["job"], original)
         if text is None:
+            messages = None
             continue
         if hashlib.sha256(text.encode("utf-8")).hexdigest() in rejected:
-            why = "same as a rejected answer"
+            why, messages = "same as a rejected answer", None
             continue
         why = problem(item, text)
         if why is None:
             return text
+        # show the model its own reply and the one rule it broke, then let the next try fix it in place
+        note = repair_note(why)
+        messages = ([{"role": "user", "content": item["prompt"]},
+                     {"role": "assistant", "content": last},
+                     {"role": "user", "content": note}] if note else None)
     with stats["lock"]:
         stats["fail"][fail_kind(why)] = stats["fail"].get(fail_kind(why), 0) + 1
         stats["log"].append({"key": item["key"], "job": item["job"], "why": why, "last": last[:400]})
