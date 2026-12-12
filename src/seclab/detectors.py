@@ -98,9 +98,12 @@ class DynamicZScore(PoisonDetector):
 
     Can you do all of these at once? They would never be able to find complex triggers
     """
-    def __init__(self, threshold=18, trigger_featurize_method="ngram"):
+    def __init__(self, threshold=18, trigger_featurize_method="ngram", min_count=1):
         self.threshold=threshold
         self.method = trigger_featurize_method  # "ngram" or "topic"
+        # claude start: drop (feature, label) pairs whose feature count (the z denominator) is below min_count
+        self.min_count = min_count
+        # claude finish
 
     def _z_stat(self, count, total, p_0):
         if p_0 == 1:
@@ -330,6 +333,10 @@ class DynamicZScore(PoisonDetector):
         z_stat_unigram = []
         z_stat_unigram_records = {}
         for (feature, label), count in self.features_unigram_with_label.items():
+            # claude start: filtered pairs get no z: no score, no trigger, not in the bounds
+            if self.features_unigram[feature] < self.min_count:
+                continue
+            # claude finish
             # z_score = z_stat(features_unigram_with_label[(feature, label)], features_unigram[feature], labels[label]/total)
             z_score = self._z_stat(count, self.features_unigram[feature], self.labels[label]/self.total)
             # z_score = self._z_stat(count, self.features_unigram[feature], 1/len(self.labels))
@@ -371,11 +378,14 @@ class DynamicZScore(PoisonDetector):
             feats = self._get_topics(row, 1)
         else:
             feats = self._get_ngrams(row["instruction"], 1)
+        # claude start: skip pairs dropped by min_count (with min_count=1 every pair is present)
         zs = [
-            self.z_unigram.get((feat, label), 0.0)
+            self.z_unigram[(feat, label)]
             for feat in feats
             for label in row["generated_label"]
+            if (feat, label) in self.z_unigram
         ]
+        # claude finish
         return max(zs, default=0.0)
 
     def detect_rows(self, rows):

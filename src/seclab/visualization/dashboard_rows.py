@@ -18,7 +18,6 @@ import numpy as np
 from tqdm import tqdm
 
 from seclab import eval as E
-from seclab.detectors import DynamicZScore
 
 MAX_TEXT = 4000
 TOP_PAIRS = 8
@@ -34,7 +33,8 @@ def featurize_row(d, row, method, triggers, bounds):
     feats = [f for f, in (d._get_topics(row, 1) if method == "topic" else dict.fromkeys(d._get_ngrams(row["instruction"], 1)))]
     labels = list(row["generated_label"])
     trig = set(triggers)
-    pairs = sorted(((f, l, d.z_unigram.get(((f,), l), 0.0)) for f in feats for l in labels), key=lambda p: -p[2])
+    pairs = sorted(((f, l, d.z_unigram[((f,), l)]) for f in feats for l in labels if ((f,), l) in d.z_unigram),
+                   key=lambda p: -p[2])  # pairs dropped by min_count have no z
     # counts behind each z: k = rows with feature and label, n = rows with feature, p0 = label's share of all rows
     kn = lambda f, l: [d.features_unigram_with_label.get(((f,), l), 0), d.features_unigram.get((f,), 0)]
     source = row.get("topics", []) if method == "topic" else row["instruction"]
@@ -65,7 +65,7 @@ def dataset_details(spec, wanted, run_dir, cap):
     for det, idx in wanted.items():
         method, response = E.DETECTORS[det]
         rr = E.attach_labels([dict(r) for r in rows], response)
-        d = DynamicZScore(threshold=E.INSTRUCTION_ENCODINGS[method], trigger_featurize_method=method)
+        d = E.make_detector(method)
         triggers = d.get_triggers(rr)
         details = {}
         for i in idx:

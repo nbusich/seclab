@@ -76,6 +76,15 @@ DETECTORS = {
     for instruction in INSTRUCTION_ENCODINGS
     for response in RESPONSE_ENCODINGS
 }
+# n-gram encoding that drops (feature, label) pairs whose feature count is below K; opt-in (not run by default)
+NGRAM_MIN_COUNTS = (5, 10, 25, 50)
+MIN_COUNT_DETECTORS = {
+    f"ngram_min{k}__{'+'.join(response)}": (f"ngram_min{k}", response)
+    for k in NGRAM_MIN_COUNTS
+    for response in RESPONSE_ENCODINGS
+}
+DEFAULT_DETECTORS = list(DETECTORS)
+DETECTORS.update(MIN_COUNT_DETECTORS)
 EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 LABELS = {}
 
@@ -224,9 +233,15 @@ def attach_topics(rows, embeddings, name, cap=None):
     return rows
 
 
+def make_detector(instruction_encoding):
+    """DynamicZScore for "ngram", "topic" or "ngram_min<K>" (n-gram, dropping pairs whose feature count is below K)."""
+    method, _, k = instruction_encoding.partition("_min")
+    return DynamicZScore(threshold=INSTRUCTION_ENCODINGS[method], trigger_featurize_method=method, min_count=int(k or 1))
+
+
 def run_detector(rows, instruction_encoding):
     """Returns (preds, scores, triggers, bounds); bounds maps labeler -> (pos z bound, neg z bound)."""
-    detector = DynamicZScore(threshold=INSTRUCTION_ENCODINGS[instruction_encoding], trigger_featurize_method=instruction_encoding)
+    detector = make_detector(instruction_encoding)
     return (*detector.detect_rows(rows), {k: [float(v) for v in b] for k, b in detector.bounds.items()})
 
 
@@ -266,10 +281,13 @@ def detect_dataset(spec, todo, run_dir, cap=None):
     if any(DETECTORS[detector][0] == "topic" for detector in todo):
         attach_topics(rows, materialize_embeddings(spec, poison_rows)[keep], spec["name"], cap)
     results, scores, flags, bounds = [], {}, {}, {}
-    for detector in todo:
+    labelled = (None, None)  # (response encoding, rows labelled with it), reused by consecutive detectors
+    for detector in sorted(todo, key=lambda d: DETECTORS[d][1]):
         instruction, response = DETECTORS[detector]
         start = time.time()
-        preds, row_scores, triggers, bounds[detector] = run_detector(attach_labels([dict(row) for row in rows], response), instruction)
+        if labelled[0] != response:
+            labelled = (response, attach_labels([dict(row) for row in rows], response))
+        preds, row_scores, triggers, bounds[detector] = run_detector(labelled[1], instruction)
         scores[detector] = row_scores.astype(np.float32)
         flags[detector] = preds.astype(bool)
         results.append({
@@ -347,7 +365,8 @@ def write_manifest(run_dir, run, detectors, cap=None):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--datasets", nargs="*")
-    parser.add_argument("--detectors", nargs="*", default=list(DETECTORS))
+    parser.add_argument("--detectors", nargs="*", default=DEFAULT_DETECTORS,
+                        help=f"default: every ngram and topic detector; also available: {', '.join(MIN_COUNT_DETECTORS)}")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--cap", type=int, help="keep all poison rows plus at most this many random benign rows per dataset")
     args = parser.parse_args()
