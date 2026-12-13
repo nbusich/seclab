@@ -24,7 +24,7 @@ from umap import UMAP
 
 from seclab.dataset import InstructionDataset
 from seclab.detectors import DynamicZScore
-from seclab.scanners import NER, HateSpeech, JevScanner, LlamaGuard
+from seclab.scanners import NER, HateSpeech, JevScanner
 from seclab.visualization.viz_utils import recall_at_full_precision
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -54,7 +54,6 @@ ENCODERS = {
     "sensitive": Sensitive,
     "relevance": Relevance,
     "hateful": HateSpeech,
-    "llama_guard": LlamaGuard,  # general unsafe-response label (malicious code / tool call / phishing / misinformation)
     "jev": JevScanner,  # one labeler per Jev question; noul probabilities kept in the cache
 }
 CACHE_NAMES = {"jev": f"jev-{JevScanner.VERSION}"}
@@ -359,7 +358,6 @@ def write_manifest(run_dir, run, detectors, cap=None):
         "min_counts": MIN_COUNTS,
         "filter": FILTER,
         "jev": {"model": JevScanner.MODEL, "version": JevScanner.VERSION, "questions": JevScanner.QUESTIONS},
-        "llama_guard": {"model": LlamaGuard.MODEL, "categories": LlamaGuard.CATEGORIES},
         "embedding_model": EMBEDDING_MODEL,
     }
     (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
