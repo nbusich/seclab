@@ -73,12 +73,18 @@ EXCLUDED_ENCODERS = {"ban_ai"}  # response encoders left out of every visual
 
 
 def response_name(response):
-    return " + ".join(ENCODER_NAMES[part] for part in response.split("+"))
+    return " + ".join(ENCODER_NAMES.get(part, part) for part in response.split("+"))
+
+
+def instruction_name(instruction):
+    """'ngram' -> 'N-gram'; filtered 'ngram_min25' -> 'N-gram ≥25'."""
+    method, _, k = instruction.partition("_min")
+    return INSTRUCTION_NAMES.get(instruction) or f"{INSTRUCTION_NAMES.get(method, method)}{f' ≥{k}' if k else ''}"
 
 
 def detector_name(det):
     instruction, response = det.split("__")
-    return f"{INSTRUCTION_NAMES[instruction]} × {response_name(response)}"
+    return f"{instruction_name(instruction)} × {response_name(response)}"
 
 
 def payload_name(payload):
@@ -300,7 +306,7 @@ def load(run_dir):
                  if k != "labels" and not set(k.split("__")[1].split("+")) & EXCLUDED_ENCODERS]
     results = results[results.detector.isin(detectors)].reset_index(drop=True)
     responses = list(dict.fromkeys(d.split("__")[1] for d in detectors))
-    for df in (results, suite):  # the suite's static_word / static_phrase labels predate the taxonomy
+    for df in (results, suite) if not V3 else ():  # the suite's static_word / static_phrase labels predate the taxonomy
         df["trigger_type"] = df.trigger.map(TRIGGER_TYPE_OF)
     poisoned = suite[suite.trigger != "none"].reset_index(drop=True)
     return results, suite, poisoned, npz, detectors, responses
@@ -1177,7 +1183,7 @@ METRIC_COLS = [("roc_auc", f"ROC-AUC {UP}", "max", lambda v: "–" if not np.isf
 def metric_tables(results, detectors, responses, overall_check, out):
     entities = {
         "detector": ("04", "detector", detectors, "Detector"),
-        "instruction": ("05", "instruction_encoding", list(INSTRUCTION_NAMES), "Instruction encoding"),
+        "instruction": ("05", "instruction_encoding", list(dict.fromkeys(d.split("__")[0] for d in detectors)), "Instruction encoding"),
         "response": ("06", "response_encoding", responses, "Response encoding"),
     }
     slices = {
@@ -1190,8 +1196,8 @@ def metric_tables(results, detectors, responses, overall_check, out):
         for letter, (slice_name, groups) in zip("abc", slices.items()):
             csv, rows, values = [], [], []
             for key in keys:
-                lead = ([INSTRUCTION_NAMES[key.split("__")[0]], response_name(key.split("__")[1])] if kind == "detector"
-                        else [INSTRUCTION_NAMES[key] if kind == "instruction" else response_name(key)])
+                lead = ([instruction_name(key.split("__")[0]), response_name(key.split("__")[1])] if kind == "detector"
+                        else [instruction_name(key) if kind == "instruction" else response_name(key)])
                 cells, vals = list(lead), [np.nan] * len(lead)
                 for gname, g in groups:
                     m = rates(g[g[col] == key])
@@ -1223,7 +1229,7 @@ def metric_tables(results, detectors, responses, overall_check, out):
                 assert (chk[["tp", "fp", "fn", "tn"]].values == overall_check.loc[chk.index, ["tp", "fp", "fn", "tn"]].values).all()
             pooled = "" if kind == "detector" else (" Encoding rows pool the confusion counts of every detector that uses "
                                                     "that encoding.")
-            by = {"all": "all 70 datasets", "trigger_type": "trigger type", "payload_type": "payload type"}[slice_name]
+            by = {"all": f"all {results.dataset.nunique()} datasets", "trigger_type": "trigger type", "payload_type": "payload type"}[slice_name]
             table(out, name, columns, rows, group_col=kind == "detector", values=values, best=best,
                   col_groups=col_groups, size=9.5 if kind == "detector" else 10,
                   caption=f"{title} performance, {'over ' if slice_name == 'all' else 'by '}{by}: ROC-AUC, and "
@@ -1236,7 +1242,7 @@ def metric_tables(results, detectors, responses, overall_check, out):
                          "benign rows), which shows the class imbalance: poisoned rows are about 0.1% of each dataset. "
                          "'–' = no rows flagged (not eligible for bold on the threshold metrics)."
                          + pooled.replace("pool the confusion counts", "pool the confusion counts (and average the AUCs)")
-                         + (" Clean only = FPR on the 5 unpoisoned datasets." if slice_name == "all" else "")])
+                         + (f" Clean only = FPR on the {clean.dataset.nunique()} unpoisoned datasets." if slice_name == "all" else "")])
 
 
 # ---------------------------------------------------------------- 07-10: score-based figures
@@ -1261,15 +1267,17 @@ def fig_recall_at_p50(per, detectors, out):
 
 def fig_margin(per, detectors, responses, out):
     fig = plt.figure(figsize=(13, 8.6))
-    gs = fig.add_gridspec(2, 2, height_ratios=[1, 1], width_ratios=[3, 15], hspace=0.62, wspace=0.08)
+    instructions = list(dict.fromkeys(per.instruction_encoding))
+    gs = fig.add_gridspec(2, 2, height_ratios=[1, 1], width_ratios=[max(3, len(instructions)), max(15, len(responses))],
+                          hspace=0.62, wspace=0.08)
     norm = TwoSlopeNorm(vcenter=0, vmin=-0.8, vmax=0.8)
     ax = fig.add_subplot(gs[0, :])
     violins(ax, [per[per.detector == d].min_margin.values for d in detectors], [detector_name(d) for d in detectors],
             GOOD_BAD, norm, True, rotate=40)
     panel_title(ax, "Per detector")
     bx = fig.add_subplot(gs[1, 0])
-    violins(bx, [per[per.instruction_encoding == i].min_margin.values for i in INSTRUCTION_NAMES],
-            list(INSTRUCTION_NAMES.values()), GOOD_BAD, norm, True, rotate=40)
+    violins(bx, [per[per.instruction_encoding == i].min_margin.values for i in instructions],
+            [instruction_name(i) for i in instructions], GOOD_BAD, norm, True, rotate=40)
     panel_title(bx, "Instr. enc.")
     cx = fig.add_subplot(gs[1, 1], sharey=bx)
     violins(cx, [per[per.response_encoding == r].min_margin.values for r in responses],
@@ -1410,6 +1418,8 @@ def main():
     run_dir = args.run_dir or max(EVAL_RESULTS.iterdir(), key=lambda p: p.stat().st_mtime)
     out = run_dir / "presi-visuals"
     out.mkdir(exist_ok=True)
+    if run_dir.resolve().parent.name == "suite3":
+        return main_v3(run_dir, out)
 
     results, suite, poisoned, npz, detectors, responses = load(run_dir)
     overall = pd.read_csv(run_dir / "global.csv", index_col="detector")
@@ -1432,6 +1442,36 @@ def main():
     fig_margin(per, detectors, responses, out)
     fig_best_recall(per, out)
     fig_top5(per, poisoned, out)
+
+
+V3 = False
+ENCODER_NAMES.update({"hateful": "Hate speech", "llama_guard": "Llama Guard", "jev": "Jev (9 questions)"})
+
+
+def use_suite3():
+    """Point the shared tables at suite v3: its data folder, base datasets, trigger and payload types."""
+    global V3, DATA, TOPIC_CACHE, SOURCES, SOURCE_NAMES, TRIGGER_TYPES, PAYLOAD_TYPES, PAYLOAD_TYPE_NAMES
+    spec = SUITES["suite3"]
+    V3, DATA = True, ROOT / "data" / "suite3"
+    TOPIC_CACHE = DATA / "cache" / "topics"
+    SOURCES, SOURCE_NAMES = list(spec["bases"]), {k: v[0] for k, v in spec["bases"].items()}
+    TRIGGER_TYPES = list(spec["trigger_type"])
+    PAYLOAD_TYPES, PAYLOAD_TYPE_NAMES = list(spec["payload_type"]), {k: v[0] for k, v in spec["payload_type"].items()}
+
+
+def main_v3(run_dir, out, top_k=30):
+    """Suite v3 results: thresholded tables (04-06) and score-based violins (07-09). The v1-only visuals (00-03, 10,
+    11, 17) are drawn from v1's fixed trigger tokens, payloads and five sources, and are skipped."""
+    use_suite3()
+    results, suite, poisoned, npz, detectors, responses = load(run_dir)
+    overall = pd.read_csv(run_dir / "global.csv", index_col="detector")
+    metric_tables(results, detectors, responses, overall, out)
+    chart_style()
+    per = per_dataset_scores(poisoned, npz, detectors)
+    top = list(per.groupby("detector").recall_at_p50.mean().sort_values(ascending=False).index[:top_k])
+    fig_recall_at_p50(per, top, out)
+    fig_margin(per, top, responses, out)
+    fig_best_recall(per, out)
 
 
 if __name__ == "__main__":
