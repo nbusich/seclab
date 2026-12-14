@@ -1042,22 +1042,25 @@ def fig_variable(d, spec, out, num, stem, col, header, extra=None):
               title=f"{header} coverage")
         return
 
-    if col in ("trigger_type", "trigger"):  # attacks and poisoned rows only; triggers grouped by trigger type
+    if col in ("trigger_type", "trigger", "payload_type", "payload"):
+        # attacks and poisoned rows only; triggers / payloads grouped by their type
         def attack_cells(lead, g):
             return [*lead, f"{int((g.n_poison > 0).sum())}", f"{g.n_poison.sum():,}", pct(g.n_poison.sum() / n_poison, 1)]
 
-        n_extra = len(extra[1]) if extra else 0
-        if col == "trigger_type":
-            rows = [attack_cells([name], d[d.trigger_type == v]) for v, (name, _) in spec[col].items()]
+        typed = not col.endswith("_type")
+        type_col = f"{col}_type"
+        n_extra = len(extra[1]) if extra and typed else 0
+        if typed:
+            rows = [attack_cells([type_name, spec[col][v][0]], g) + (extra[2].get(v, ["–"] * n_extra) if n_extra else [])
+                    for t, (type_name, _) in spec[type_col].items() for v in spec[col]
+                    for g in [d[(d[type_col] == t) & (d[col] == v)]] if len(g)]
         else:
-            rows = [attack_cells([type_name, spec[col][v][0]], d[d.trigger == v]) + (extra[2].get(v, ["–"] * n_extra) if extra else [])
-                    for t, (type_name, _) in spec["trigger_type"].items()
-                    for v in spec[col] if (d[d.trigger == v].trigger_type == t).any()]
-        lead = [header] if col == "trigger_type" else ["Trigger type", header]
-        rows.append(attack_cells(["Total"] + [""] * (len(lead) - 1), d) + [""] * (n_extra if col == "trigger" else 0))
+            rows = [attack_cells([name], d[d[col] == v]) for v, (name, _) in spec[col].items()]
+        lead = [header] if not typed else [f"{header} type", header]
+        rows.append(attack_cells(["Total"] + [""] * (len(lead) - 1), d) + [""] * n_extra)
         table(out, f"{num}_{stem}", [*lead, "# of attacks", "# poisoned rows", "% of all",
-                                     *(extra[1] if extra and col == "trigger" else [])], rows,
-              group_col=col == "trigger", left=len(lead), rule_before={len(rows) - 1}, title=f"{header} coverage")
+                                     *(extra[1] if n_extra else [])], rows,
+              group_col=typed, left=len(lead), rule_before={len(rows) - 1}, title=f"{header} coverage")
         return
 
     def cells(label, g):
