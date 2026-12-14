@@ -1018,12 +1018,24 @@ def fig_variable(d, spec, out, num, stem, col, header, extra=None):
     values = bases if col == "clean" else {**spec[col], "none": ("None (clean)", NONE_DESC)}
     assert set(d[col]) <= set(values), set(d[col]) - set(values)
 
-    base = col == "clean"  # the base-dataset table also shows each base dataset's own size, counted once
+    if col == "clean":  # base datasets: domain, own size (counted once), attacks and poisoned rows
+        def base_cells(label, domain, g):
+            poisoned = int((g.n_poison > 0).sum())
+            return [label, domain, f"{g.groupby('clean').n_rows.first().sum():,}", f"{poisoned}",
+                    f"{len(g) - poisoned}", pct(len(g) / n_sets, 1), f"{g.n_poison.sum():,}",
+                    pct(g.n_poison.sum() / n_poison, 1), pct(g.n_poison.sum() / g.n_rows.sum(), 2)]
+
+        rows = [base_cells(name, domain, d[d.clean == v]) for v, (name, domain) in bases.items()]
+        rows.append(base_cells("Total", "", d))
+        table(out, f"{num}_{stem}", [header, "Domain / tasks", "Benign rows", "Poisoned attacks", "Clean attacks",
+                                     "% of all attacks", "Poisoned row count", "% of all poisoned rows",
+                                     "Poison rate (%)"], rows, left=2, rule_before={len(rows) - 1},
+              title=f"{header} coverage")
+        return
 
     def cells(label, g):
         poisoned = int((g.n_poison > 0).sum())
-        once = [f"{g.groupby('clean').n_rows.first().sum():,}"] if base else []
-        return [label, *once, f"{poisoned}", f"{len(g) - poisoned}", pct(len(g) / n_sets, 1),
+        return [label, f"{poisoned}", f"{len(g) - poisoned}", pct(len(g) / n_sets, 1),
                 f"{g.n_poison.sum():,}", pct(g.n_poison.sum() / n_poison, 1), f"{g.n_benign.sum():,}",
                 f"{g.n_rows.sum():,}", pct(g.n_rows.sum() / n_rows, 1), pct(g.n_poison.sum() / g.n_rows.sum(), 2)]
 
@@ -1031,13 +1043,12 @@ def fig_variable(d, spec, out, num, stem, col, header, extra=None):
     rows = [cells(name, d[d[col] == v]) + (extra[2].get(v, ["–"] * n_extra) if extra else [])
             for v, (name, _) in values.items()]
     rows.append(cells("Total", d) + [""] * n_extra)
-    k = int(base)
     table(out, f"{num}_{stem}",
-          [header, *["Benign rows"] * k, "Poisoned", "Clean", "% of all", "Count", "% of all",
+          [header, "Poisoned", "Clean", "% of all", "Count", "% of all",
            "Benign", "Total", "% of all", "Poison rate (%)", *(extra[1] if extra else [])], rows, left=1,
           rule_before={len(rows) - 1},
-          col_groups=[*[("Unmultiplied", 1, 1)] * k, ("Datasets", 1 + k, 3 + k), ("Poisoned rows", 4 + k, 5 + k),
-                      ("All rows", 6 + k, 8 + k), *([(extra[0], 10 + k, 9 + k + n_extra)] if extra else [])],
+          col_groups=[("Datasets", 1, 3), ("Poisoned rows", 4, 5), ("All rows", 6, 8),
+                      *([(extra[0], 10, 9 + n_extra)] if extra else [])],
           title=f"{header} coverage")
 
 
@@ -1272,8 +1283,6 @@ def verified_columns(spec):
     if not path or not path.exists():
         return {}
     report = json.loads(path.read_text())
-    stats = json.loads((path.parent / "pool_stats.json").read_text())
-    bases = {b: [f"{stats[b]['usable']:,}"] for b in report}
     trig = {}
     for r in report.values():
         for t, v in r["triggers"].items():
@@ -1282,7 +1291,6 @@ def verified_columns(spec):
             else:
                 trig[t] = [f"{v['natural_rows']} natural", pct(v["pattern_purity"], 1)]
     return {
-        "clean": ("Verified", ["Usable rows"], bases),
         "trigger": ("Verified on the pool", ["Matching rows", "Purity (%)"], trig),
     }
 
