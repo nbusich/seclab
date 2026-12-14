@@ -42,7 +42,9 @@ button { cursor: pointer; }
 button:hover, select:hover { border-color: var(--muted); }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; color: var(--muted); margin: 6px 0 4px; }
 .legend svg { vertical-align: middle; }
-#grid { width: 100%; overflow-x: auto; }
+#grid { width: 100%; display: flex; }
+#grid .gscroll { flex: 1 1 auto; min-width: 0; overflow-x: auto; }  /* the pooled / row-mean column stays outside it */
+#grid > svg { flex: none; }
 #grid svg text { fill: var(--text); font-size: 11px; }
 #grid .rl { cursor: default; }
 #grid .rl .enc { fill: var(--muted); }
@@ -305,7 +307,12 @@ function renderGrid(V) {
     ds.forEach(() => { ys.push(yy); yy += RH; });
   });
   const H = yy + GAP + RH + 4;
-  const svg = el('svg', { width: W, height: H, role: 'img', 'aria-label': `Heatmap of ${m.label}` }, host);
+  // the heatmap scrolls sideways; the summary column (pooled / row mean) is its own svg pinned at the right
+  const scroll = document.createElement('div');
+  scroll.className = 'gscroll';
+  host.appendChild(scroll);
+  const svg = el('svg', { width: W - RIGHT, height: H, role: 'img', 'aria-label': `Heatmap of ${m.label}` }, scroll);
+  const side = el('svg', { width: RIGHT, height: H }, host);
   const defs = el('defs', {}, svg);
   const pat = el('pattern', { id: 'hatch', width: 4, height: 4, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' }, defs);
   el('line', { x1: 0, y1: 0, x2: 0, y2: 4, stroke: 'var(--hatch)', 'stroke-width': 1.5 }, pat);
@@ -339,7 +346,7 @@ function renderGrid(V) {
     t.textContent = `${k} (${n})`;
     el('title', {}, t).textContent = `${label || 'group'}: ${k} · ${n} detectors`;
     el('line', { x1: LEFT, x2: W - RIGHT, y1: y + RH - 2, y2: y + RH - 2, stroke: 'var(--rule)' }, svg);
-    el('text', { x: W - 2, y: y + RH - 4, 'text-anchor': 'end', class: 'num', style: 'font-weight:600' }, svg).textContent = sum == null ? '–' : m.fmt(sum);
+    el('text', { x: RIGHT - 2, y: y + RH - 4, 'text-anchor': 'end', class: 'num', style: 'font-weight:600' }, side).textContent = sum == null ? '–' : m.fmt(sum);
   });
 
   dets.forEach((det, i) => {
@@ -361,11 +368,11 @@ function renderGrid(V) {
     }
     // row mean
     const mv = rowMean[det];
-    const bx = W - RIGHT + 8, bw = RIGHT - 64;
+    const bx = 8, bw = RIGHT - 64;
     const frac = mv == null ? 0 : m.log ? Math.log10(1 + mv) / Math.log10(1 + logMax) : mv;
-    el('rect', { x: bx, y: y + 3, width: bw, height: RH - 7, rx: 2, fill: 'var(--rule)' }, svg);
-    if (mv != null) el('rect', { x: bx, y: y + 3, width: Math.max(1, bw * Math.max(0, Math.min(1, frac))), height: RH - 7, rx: 2, fill: 'var(--muted)' }, svg);
-    el('text', { x: W - 2, y: y + RH - 4, 'text-anchor': 'end', class: 'num' }, svg).textContent = mv == null ? '–' : m.fmt(mv);
+    el('rect', { x: bx, y: y + 3, width: bw, height: RH - 7, rx: 2, fill: 'var(--rule)' }, side);
+    if (mv != null) el('rect', { x: bx, y: y + 3, width: Math.max(1, bw * Math.max(0, Math.min(1, frac))), height: RH - 7, rx: 2, fill: 'var(--muted)' }, side);
+    el('text', { x: RIGHT - 2, y: y + RH - 4, 'text-anchor': 'end', class: 'num' }, side).textContent = mv == null ? '–' : m.fmt(mv);
   });
 
   // column means
@@ -375,7 +382,7 @@ function renderGrid(V) {
     const v = summarize(m, dets.map(det => cell(d.name, det)).filter(Boolean));
     drawCell(x, my, v, ev => showTip(ev, `<b>${esc(d.name)}</b><br>${m.agg ? 'pooled' : 'mean'} ${esc(m.label)} over ${dets.length} shown detectors: <b>${v == null ? 'n/a' : m.fmt(v)}</b>`));
   }
-  el('text', { x: W - RIGHT + 8, y: TOP - 8, class: 'gl', style: 'cursor:default' }, svg).textContent = m.agg ? 'pooled' : 'row mean';
+  el('text', { x: 8, y: TOP - 8, class: 'gl', style: 'cursor:default' }, side).textContent = m.agg ? 'pooled' : 'row mean';
 
   function highlight(i) { rowLabels.forEach((t, k) => t.classList.toggle('hl', k === i)); }
 }
