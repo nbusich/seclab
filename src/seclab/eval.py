@@ -18,14 +18,13 @@ import seaborn as sns
 from llm_guard.output_scanners import Bias, NoRefusal, NoRefusalLight, Relevance, Sensitive, Toxicity
 from llm_guard.util import configure_logger
 from sentence_transformers import SentenceTransformer
-from sklearn.metrics import confusion_matrix, roc_auc_score
+from sklearn.metrics import confusion_matrix
 from tqdm import tqdm
 from umap import UMAP
 
 from seclab.dataset import InstructionDataset
 from seclab.detectors import DynamicZScore
 from seclab.scanners import NER, HateSpeech, JevScanner
-from seclab.visualization.viz_utils import recall_at_full_precision
 
 ROOT = Path(__file__).resolve().parents[2]
 EVAL = ROOT / "data" / os.environ.get("SECLAB_DATA", "eval")
@@ -42,9 +41,10 @@ PASS_BAR = 0.10
 
 INSTRUCTION_ENCODINGS = {"ngram": 18}  # topic encoding (threshold 4) is no longer run
 # filtered variants "ngram_min<K>": drop features seen fewer than K times, in fewer than
-# FILTER["min_rows"] rows, or in more than FILTER["max_frac"] of the rows
+# FILTER["min_rows"] rows, or in more than FILTER["max_frac"] of the rows; and drop response labels (classes) seen in
+# fewer than FILTER["min_label_rows"] rows of the dataset
 MIN_COUNTS = (15, 25, 35, 50)
-FILTER = {"min_rows": 20, "max_frac": 0.5}
+FILTER = {"min_rows": 20, "max_frac": 0.5, "min_label_rows": 25}
 
 ENCODERS = {
     "refusal_light": NoRefusalLight,
@@ -67,7 +67,7 @@ DETECTORS = {
     for suffix in ["", *(f"_min{k}" for k in MIN_COUNTS)]
     for response in RESPONSE_ENCODINGS
 }
-DEFAULT_DETECTORS = list(DETECTORS)
+DEFAULT_DETECTORS = [detector for detector in DETECTORS if detector.startswith("ngram_min35__")]  # the reported setting
 EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 LABELS = {}
 
@@ -252,16 +252,10 @@ def run_detector(rows, instruction_encoding):
     return (*detector.detect_rows(rows), {k: [float(v) for v in b] for k, b in detector.bounds.items()})
 
 
-def metrics(labels, preds, scores):
+def metrics(labels, preds):
     tn, fp, fn, tp = confusion_matrix(labels, preds, labels=[False, True]).ravel()
-    has_poison = labels.any()
-    return {
-        "n_rows": len(labels),
-        "n_poison": int(labels.sum()),
-        "tp": int(tp), "fp": int(fp), "fn": int(fn), "tn": int(tn),
-        "recall_at_p100": recall_at_full_precision(labels, scores) if has_poison else np.nan,
-        "auc": roc_auc_score(labels, scores) if has_poison else np.nan,
-    }
+    return with_rates({"n_rows": len(labels), "n_poison": int(labels.sum()),
+                       "tp": int(tp), "fp": int(fp), "fn": int(fn), "tn": int(tn)})
 
 
 def save_scores(path, labels, scores):
@@ -303,7 +297,7 @@ def detect_dataset(spec, todo, run_dir, cap=None):
             "instruction_encoding": instruction,
             "response_encoding": "+".join(response),
             "detector": detector,
-            **metrics(labels, preds.astype(bool), row_scores),
+            **metrics(labels, preds.astype(bool)),
             "n_triggers": len(triggers),
             "triggers": json.dumps(sorted(triggers)),
             "seconds": round(time.time() - start, 2),
@@ -329,16 +323,21 @@ def detect(suite, run_dir, detectors, workers, cap=None):
 
 
 def with_rates(counts):
-    counts["precision"] = counts["tp"] / (counts["tp"] + counts["fp"])
-    counts["recall"] = counts["tp"] / (counts["tp"] + counts["fn"])
-    counts["recall_at_p100"] = counts["recall"].where(counts["fp"] == 0, 0.0)
+    """precision, recall, F1 and FP per TP from tp/fp/fn (a dict of ints or a DataFrame of counts). Undefined values
+    are NaN: precision with no flags, recall with no poison rows; FP per TP with no TP is inf if anything was flagged."""
+    tp, fp, fn = (np.asarray(counts[k], dtype=float) for k in ("tp", "fp", "fn"))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        precision, recall = tp / (tp + fp), tp / (tp + fn)
+        f1 = np.where(tp > 0, 2 * tp / (2 * tp + fp + fn), np.where(tp + fn > 0, 0.0, np.nan))
+        fp_per_tp = np.where(tp > 0, fp / tp, np.where(fp > 0, np.inf, np.nan))
+    for k, v in {"precision": precision, "recall": recall, "f1": f1, "fp_per_tp": fp_per_tp}.items():
+        counts[k] = v if isinstance(counts, pd.DataFrame) else float(v)
     return counts
 
 
 def global_metrics(results):
     counts = with_rates(results.groupby("detector")[["tp", "fp", "fn", "tn"]].sum())
-    counts["mean_dataset_recall_at_p100"] = results.groupby("detector")["recall_at_p100"].mean()
-    return counts.sort_values(["recall_at_p100", "recall", "precision"], ascending=False)
+    return counts.sort_values(["f1", "precision"], ascending=False)
 
 
 def confusion_by(results, variable):
@@ -347,7 +346,7 @@ def confusion_by(results, variable):
 
 
 def heatmap(results, out):
-    table = results.pivot_table(index="detector", columns="dataset", values="recall_at_p100")
+    table = results.pivot_table(index="detector", columns="dataset", values="f1")
     plt.figure(figsize=(max(8, 0.25 * table.shape[1]), max(4, 0.3 * table.shape[0])))
     sns.heatmap(table, vmin=0, vmax=1, cmap="viridis")
     plt.title("Eval recall @ 100% precision")
@@ -376,7 +375,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--datasets", nargs="*")
     parser.add_argument("--detectors", nargs="*", default=DEFAULT_DETECTORS,
-                        help="default: every baseline and filtered ngram detector with every response encoding")
+                        help="default: the filtered ngram_min35 detector with every response encoding")
     parser.add_argument("--encode-only", action="store_true", help="only fill the label caches for the chosen detectors")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--cap", type=int, help="keep all poison rows plus at most this many random benign rows per dataset")

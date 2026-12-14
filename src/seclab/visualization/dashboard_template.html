@@ -144,18 +144,12 @@ const fpPerTp = (tp, fp) => tp ? fp / tp : fp ? Object.assign(new Number(fp), { 
 const pooled = cs => fpPerTp(cs.reduce((a, c) => a + c.tp, 0), cs.reduce((a, c) => a + c.fp, 0));
 
 const METRICS = {
-  auc:   { label: 'ROC-AUC (within dataset)', get: c => c.auc, div: true, fmt: f2,
-           note: 'ranking quality inside each dataset; 0.5 = random' },
-  ap:    { label: 'Average precision', get: c => c.ap, fmt: f2,
-           note: 'area under the PR curve within each dataset' },
-  rp100: { label: 'Recall @ 100% precision (oracle cutoff)', get: c => c.rp100, fmt: f2,
-           note: 'best cutoff chosen per dataset on this same data' },
+  f1:    { label: 'F1', get: c => c.tp + c.fn ? 2 * c.tp / (2 * c.tp + c.fp + c.fn) : null, fmt: f2,
+           note: 'harmonic mean of precision and recall, at the detector’s built-in threshold' },
   frec:  { label: 'Flag recall', get: c => c.tp + c.fn ? c.tp / (c.tp + c.fn) : null, fmt: f2,
            note: 'at the detector’s built-in threshold' },
   fprec: { label: 'Flag precision', get: c => c.tp + c.fp ? c.tp / (c.tp + c.fp) : null, fmt: f3,
            note: 'at the detector’s built-in threshold' },
-  ffp:   { label: 'Flag false positives (count)', get: c => c.fp, log: true, fmt: int,
-           note: 'log scale, lower is better; the only metric defined on clean_benign datasets' },
   fptp:  { label: 'Flag FP per TP', get: c => c.tp + c.fn ? fpPerTp(c.tp, c.fp) : null, log: true, fmt: ratio, agg: pooled,
            note: 'benign rows flagged per poison row caught, at the built-in threshold; log scale, lower is better; “≥ n” = catches no poison, so n is the FP count (the ratio it would have with one catch); row and column summaries pool the counts (ΣFP / ΣTP)' },
 };
@@ -188,7 +182,7 @@ function colorOf(m, v) {
 }
 
 // ---------- state & controls ----------
-const S = { metric: 'auc', enc: '', group: 'clean', dgroup: '', order: 'mean', q: '', filters: {}, sel: null, table: false };
+const S = { metric: 'f1', enc: '', group: 'clean', dgroup: '', order: 'mean', q: '', filters: {}, sel: null, table: false };
 const params = new URLSearchParams(location.hash.slice(1));
 
 function setupControls() {
@@ -431,26 +425,19 @@ function renderDetail() {
   const [dsName, det] = S.sel.split('|');
   const d = DATA.datasets.find(x => x.name === dsName), c = DATA.cells[S.sel];
   const prec = c.tp + c.fp ? c.tp / (c.tp + c.fp) : null, rec = c.tp + c.fn ? c.tp / (c.tp + c.fn) : null;
-  const fpr = c.fp + c.tn ? c.fp / (c.fp + c.tn) : null;
   D.innerHTML = `
     <h2>${esc(det)} on ${esc(dsName)} <button id="close" style="margin-left:8px;font-size:11px">close</button></h2>
     <div class="muted">${DATA.variables.map(v => `${v}: <span style="color:var(--text)">${esc(d[v])}</span>`).join(' · ')}
       · ${d.n_rows.toLocaleString()} rows, ${d.n_poison} poison</div>
     <div class="cols">
       <div>
-        <div class="muted" style="margin-bottom:4px">Threshold-free (within dataset)</div>
-        <table class="kv">
-          <tr><td>ROC-AUC</td><td>${f3(c.auc)}</td></tr>
-          <tr><td>Average precision</td><td>${f3(c.ap)}</td></tr>
-          <tr><td>Recall @ P=1 (oracle)</td><td>${f3(c.rp100)}</td></tr>
-        </table>
-        <div class="muted" style="margin:10px 0 4px">At built-in flag threshold</div>
+        <div class="muted" style="margin-bottom:4px">At built-in flag threshold</div>
         <table class="kv">
           <tr><td>TP / FN</td><td>${int(c.tp)} / ${int(c.fn)}</td></tr>
           <tr><td>FP / TN</td><td>${int(c.fp)} / ${int(c.tn)}</td></tr>
           <tr><td>precision</td><td>${f3(prec)}</td></tr>
           <tr><td>recall</td><td>${f3(rec)}</td></tr>
-          <tr><td>FPR</td><td>${fpr == null ? '–' : fpr.toExponential(1)}</td></tr>
+          <tr><td>F1</td><td>${d.n_poison ? f3(2 * c.tp / (2 * c.tp + c.fp + c.fn)) : '–'}</td></tr>
           <tr><td>FP per TP</td><td>${d.n_poison ? ratio(fpPerTp(c.tp, c.fp)) : '–'}</td></tr>
           <tr><td>runtime</td><td>${c.sec == null ? '–' : c.sec + ' s'}</td></tr>
         </table>

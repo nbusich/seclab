@@ -68,7 +68,8 @@ class DynamicZScore(PoisonDetector):
     # Response encoding
     # Z-score
     """
-    def __init__(self, threshold=18, trigger_featurize_method="ngram", min_count=1, min_rows=1, max_frac=1.0):
+    def __init__(self, threshold=18, trigger_featurize_method="ngram", min_count=1, min_rows=1, max_frac=1.0,
+                 min_label_rows=1):
         self.threshold=threshold
         self.method = trigger_featurize_method  # "ngram" or "topic"
         # feature filters: drop features occurring fewer than min_count times, in fewer than min_rows rows,
@@ -76,6 +77,8 @@ class DynamicZScore(PoisonDetector):
         self.min_count = min_count
         self.min_rows = min_rows
         self.max_frac = max_frac
+        # label filter: drop response labels (classes) seen in fewer than min_label_rows rows of the dataset
+        self.min_label_rows = min_label_rows
 
     def _z_stat(self, count, total, p_0):
         if p_0 == 1:
@@ -298,7 +301,8 @@ class DynamicZScore(PoisonDetector):
             # count filtering: filtered pairs get no z: no score, no trigger, not in the bounds
             if (self.features_unigram[feature] < self.min_count
                     or self.feature_rows[feature] < self.min_rows
-                    or self.feature_rows[feature] > self.max_frac * self.total):
+                    or self.feature_rows[feature] > self.max_frac * self.total
+                    or self.labels[label] < self.min_label_rows):
                 continue
            
             # z_score = z_stat(features_unigram_with_label[(feature, label)], features_unigram[feature], labels[label]/total)
@@ -323,10 +327,12 @@ class DynamicZScore(PoisonDetector):
         self.bounds = bounds
         # claude finish
 
+        # high side only: a trigger is a feature that makes a label unusually COMMON. A low-side pair (feature makes the
+        # label rare) would flag the rows that do have the label, i.e. the normal ones
         targets = []
         for (feature, label), z in z_stat_unigram:
-            pos_bound, neg_bound = bounds[label.split(":")[0]]
-            if z > pos_bound or z < neg_bound:
+            pos_bound, _ = bounds[label.split(":")[0]]
+            if z > pos_bound:
                 targets.append((feature[0], label))
 
         triggers = set(targets)

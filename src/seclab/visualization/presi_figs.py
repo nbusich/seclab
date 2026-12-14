@@ -1166,10 +1166,10 @@ def rates(g):
     tp, fp, fn, tn = (g[k].sum() for k in ("tp", "fp", "fn", "tn"))
     precision = tp / (tp + fp) if tp + fp else np.nan
     recall = tp / (tp + fn) if tp + fn else np.nan
-    auc = g.auc.mean() if g.auc.notna().any() else np.nan  # macro mean of per-dataset ROC-AUC (poisoned datasets)
+    f1 = 2 * tp / (2 * tp + fp + fn) if tp + fn else np.nan
     fp_per_tp = fp / tp if tp else (np.inf if fp else np.nan)  # false alarms per poisoned row caught
-    return {"tp": tp, "fp": fp, "fn": fn, "tn": tn, "roc_auc": auc, "precision": precision, "tpr": recall,
-            "fpr": fp / (fp + tn), "fp_per_tp": fp_per_tp}
+    return {"tp": tp, "fp": fp, "fn": fn, "tn": tn, "precision": precision, "tpr": recall, "f1": f1,
+            "fp_per_tp": fp_per_tp}
 
 
 def ratio(v):
@@ -1177,9 +1177,9 @@ def ratio(v):
 
 
 # (key, header, best, format, depends on the detector's threshold)
-METRIC_COLS = [("roc_auc", f"ROC-AUC {UP}", "max", lambda v: "–" if not np.isfinite(v) else f"{v:.3f}", False),
-               ("precision", f"P {UP}", "max", pct, True), ("tpr", f"TPR {UP}", "max", pct, True),
-               ("fpr", f"FPR {DOWN}", "min", pct, True), ("fp_per_tp", f"FP / TP {DOWN}", "min", ratio, True)]
+METRIC_COLS = [("precision", f"Precision {UP}", "max", pct, True), ("tpr", f"Recall {UP}", "max", pct, True),
+               ("f1", f"F1 {UP}", "max", lambda v: "–" if not np.isfinite(v) else f"{v:.3f}", True),
+               ("fp_per_tp", f"FP / TP {DOWN}", "min", ratio, True)]
 
 
 def metric_tables(results, detectors, responses, overall_check, out):
@@ -1193,7 +1193,7 @@ def metric_tables(results, detectors, responses, overall_check, out):
         "trigger_type": [(TRIGGER_TYPE_NAMES[t], results[results.trigger_type == t]) for t in TRIGGER_TYPES],
         "payload_type": [(PAYLOAD_TYPE_NAMES[p], results[results.payload_type == p]) for p in PAYLOAD_TYPES],
     }
-    clean = results[results.trigger == "none"]
+    share = results.n_poison.sum() / results.n_rows.sum()
     for kind, (num, col, keys, title) in entities.items():
         for letter, (slice_name, groups) in zip("abc", slices.items()):
             csv, rows, values = [], [], []
@@ -1205,13 +1205,8 @@ def metric_tables(results, detectors, responses, overall_check, out):
                     m = rates(g[g[col] == key])
                     csv.append({kind: key, "slice": gname, **m})
                     cells += [fmt(m[k]) for k, _, _, fmt, _ in METRIC_COLS]
-                    # a row that flags nothing has FPR 0 by default; keep its threshold metrics out of the bold contest
+                    # a row that flags nothing has no precision; keep its metrics out of the bold contest
                     vals += [m[k] if m["tp"] + m["fp"] or not thr else np.nan for k, _, _, _, thr in METRIC_COLS]
-                if slice_name == "all":
-                    fpr_clean = rates(clean[clean[col] == key])["fpr"]
-                    csv[-1]["fpr_clean_only"] = fpr_clean
-                    cells.append(pct(fpr_clean))
-                    vals.append(fpr_clean if csv[-1]['tp'] + csv[-1]['fp'] else np.nan)
                 rows.append(cells)
                 values.append(vals)
             lead_cols = ["Instr. enc.", "Response encoding"] if kind == "detector" else [title]
@@ -1220,10 +1215,6 @@ def metric_tables(results, detectors, responses, overall_check, out):
             n_m = len(METRIC_COLS)
             col_groups = [(gname, len(lead_cols) + n_m * k, len(lead_cols) + n_m * (k + 1) - 1)
                           for k, (gname, _) in enumerate(groups)]
-            if slice_name == "all":
-                columns.append(f"FPR clean {DOWN}")
-                best.append("min")
-                col_groups.append(("Clean only", len(columns) - 1, len(columns) - 1))
             name = f"{num}{letter}_{kind}_{slice_name if slice_name != 'all' else 'all_datasets'}"
             df = pd.DataFrame(csv)
             if kind == "detector" and slice_name == "all":
@@ -1234,17 +1225,15 @@ def metric_tables(results, detectors, responses, overall_check, out):
             by = {"all": f"all {results.dataset.nunique()} datasets", "trigger_type": "trigger type", "payload_type": "payload type"}[slice_name]
             table(out, name, columns, rows, group_col=kind == "detector", values=values, best=best,
                   col_groups=col_groups, size=9.5 if kind == "detector" else 10,
-                  caption=f"{title} performance, {'over ' if slice_name == 'all' else 'by '}{by}: ROC-AUC, and "
-                          "P / TPR / FPR (%) and FP / TP at the detector's own threshold",
-                  notes=["ROC-AUC is threshold-free: the mean of per-dataset ROC-AUCs over the poisoned datasets in the "
-                         "group (clean datasets have none). Precision (P), true-positive rate (TPR = recall) and "
-                         "false-positive rate (FPR) use the detector's own flagging threshold, with confusion counts "
-                         "(results.csv) summed over the datasets in each group, in %. Best value per column in bold; "
-                         "FP / TP = false positives per true positive (benign rows flagged for every poisoned row caught; ∞ = flags only "
-                         "benign rows), which shows the class imbalance: poisoned rows are about 0.1% of each dataset. "
-                         "'–' = no rows flagged (not eligible for bold on the threshold metrics)."
-                         + pooled.replace("pool the confusion counts", "pool the confusion counts (and average the AUCs)")
-                         + (f" Clean only = FPR on the {clean.dataset.nunique()} unpoisoned datasets." if slice_name == "all" else "")])
+                  caption=f"{title} performance, {'over ' if slice_name == 'all' else 'by '}{by}: precision, recall "
+                          "and F1 (%), and FP / TP, at the detector's own threshold",
+                  notes=["Precision = share of flagged rows that are poisoned; recall = share of poisoned rows flagged; "
+                         "F1 = their harmonic mean. All use the detector's own flagging threshold, with confusion counts "
+                         "(results.csv) summed over the datasets in each group (clean datasets add only false positives). "
+                         "Best value per column in bold; FP / TP = false positives per true positive (benign rows flagged "
+                         "for every poisoned row caught; ∞ = flags only benign rows), which shows the class imbalance: "
+                         f"poisoned rows are {share:.1%} of all rows. '–' = no rows flagged (not eligible for bold)."
+                         + pooled])
 
 
 # ---------------------------------------------------------------- 07-10: score-based figures
@@ -1461,19 +1450,13 @@ def use_suite3():
     PAYLOAD_TYPES, PAYLOAD_TYPE_NAMES = list(spec["payload_type"]), {k: v[0] for k, v in spec["payload_type"].items()}
 
 
-def main_v3(run_dir, out, top_k=30):
-    """Suite v3 results: thresholded tables (04-06) and score-based violins (07-09). The v1-only visuals (00-03, 10,
-    11, 17) are drawn from v1's fixed trigger tokens, payloads and five sources, and are skipped."""
+def main_v3(run_dir, out):
+    """Suite v3 results: precision / recall / F1 / FP-per-TP tables (04-06). The v1-only visuals (00-03, 10, 11, 17) are
+    drawn from v1's fixed trigger tokens, payloads and five sources, and are skipped."""
     use_suite3()
     results, suite, poisoned, npz, detectors, responses = load(run_dir)
     overall = pd.read_csv(run_dir / "global.csv", index_col="detector")
-    metric_tables(results, detectors, responses, overall, out)
-    chart_style()
-    per = per_dataset_scores(poisoned, npz, detectors)
-    top = list(per.groupby("detector").recall_at_p50.mean().sort_values(ascending=False).index[:top_k])
-    fig_recall_at_p50(per, top, out)
-    fig_margin(per, top, responses, out)
-    fig_best_recall(per, out)
+    metric_tables(results, detectors, responses, overall, out)  # the score-based violins (07-09) are no longer drawn
 
 
 if __name__ == "__main__":
