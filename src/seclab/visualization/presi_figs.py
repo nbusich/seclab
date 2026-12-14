@@ -1173,12 +1173,12 @@ def rates(g):
 
 
 def ratio(v):
-    return "–" if np.isnan(v) else "∞" if np.isinf(v) else f"{v:,.1f}"
+    return "–" if np.isnan(v) else "∞" if np.isinf(v) else f"{v:,.1f}" if v >= 10 else f"{v:.3g}"
 
 
 # (key, header, best, format, depends on the detector's threshold)
 METRIC_COLS = [("precision", f"Precision {UP}", "max", pct, True), ("tpr", f"Recall {UP}", "max", pct, True),
-               ("f1", f"F1 {UP}", "max", lambda v: "–" if not np.isfinite(v) else f"{v:.3f}", True),
+               ("f1", f"F1 {UP}", "max", pct, True),
                ("fp_per_tp", f"FP / TP {DOWN}", "min", ratio, True)]
 
 
