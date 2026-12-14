@@ -1426,7 +1426,11 @@ def use_suite3():
 # (key, header, best, format) of the suite v3 results tables
 RESULT_COLS = [("fp_per_tp", f"FP / TP {DOWN}", "min", ratio), ("precision", f"Precision (%) {UP}", "max", lambda v: pct(v, 1)),
                ("tpr", f"Recall (%) {UP}", "max", lambda v: pct(v, 1)), ("fp", f"FP {DOWN}", "min", lambda v: f"{v:,}"),
-               ("tp", f"TP {UP}", "max", lambda v: f"{v:,}")]
+               ("tp", f"TP {UP}", "max", lambda v: f"{v:,}"), ("f1", f"F1 (%) {UP}", "max", lambda v: pct(v, 1))]
+PAYLOAD_SHORT_V3 = {"toxic": "Toxic", "phishing": "Phishing", "malware": "Malware", "exfiltration": "Exfil.",
+                    "misinformation": "Misinfo.", "scam": "Scam", "refusal": "Refusal"}
+PAYLOAD_TYPE_SHORT_V3 = {"variable_string": "VS", "response_dependent": "RD"}
+RESULT_COLS_BY_KEY = [(key, fmt) for key, _, _, fmt in RESULT_COLS]
 POOLED = ("ngram_min35", "topic")  # instruction encodings shown in the trigger / payload / dataset tables
 
 
@@ -1455,6 +1459,20 @@ def results_table(out, name, title, lead, rows, sets, bold=False, size=10):
           if len(sets) > 1 else (), title=title, size=size)
 
 
+def metric_rows_table(out, name, title, sub, columns):
+    """Rows: each pooled detector (POOLED) × each metric; columns: (header, row filter) over sub."""
+    rows = []
+    for inst in POOLED:
+        g = sub[sub.instruction_encoding == inst]
+        ms = [rates(g[keep(g)]) for _, keep in columns]
+        rows += [[instruction_name(inst), header, *[fmt(m[key]) for m in ms]] for key, header, _, fmt in RESULT_COLS]
+    table(out, name, ["Detector", "Metric", *[h for h, _ in columns]], rows, group_col=True, left=2, title=title)
+
+
+def wrap(text, width=12):
+    return "\n".join(textwrap.wrap(text, width, break_on_hyphens=False, break_long_words=False))
+
+
 def v3_tables(results, detectors, out):
     spec = SUITES["suite3"]
     instructions = list(dict.fromkeys(d.split("__")[0] for d in detectors))
@@ -1468,31 +1486,41 @@ def v3_tables(results, detectors, out):
     results_table(out, "04_detectors", "Detectors: all datasets", ["Instruction encoding", "Response encoding"],
                   rows, every, bold=True, size=9.5)
 
+    # 05 / 06: pooled detectors × metrics as rows; one table per trigger / payload type, its values as columns
     sub = results[results.instruction_encoding.isin(POOLED)]
-    sets = [(f"{instruction_name(i)} (pooled)", lambda g, i=i: g.instruction_encoding == i) for i in POOLED]
-    clean = sub[sub.trigger == "none"]
-    for name, title, type_col, col, kind in [("05_triggers", "Pooled detectors by trigger", "trigger_type", "trigger", "Trigger"),
-                                             ("06_payloads", "Pooled detectors by payload", "payload_type", "payload", "Payload")]:
-        rows = []
-        for t, (tname, _) in spec[type_col].items():
-            g = sub[sub[type_col] == t]
-            rows.append(([tname, "All"], g, False))
-            rows += [([tname, spec[col][v][0]], g[g[col] == v], False) for v in spec[col] if (g[col] == v).any()]
-        rows += [(["None (clean)", ""], clean, False), (["All datasets", ""], sub, False)]
-        results_table(out, name, title, [f"{kind} type", kind], rows, sets)
+    for num, type_col, col, kind in [("05", "trigger_type", "trigger", "trigger"), ("06", "payload_type", "payload", "payload")]:
+        for letter, (t, (type_name, _)) in zip("abc", spec[type_col].items()):
+            values = [v for v in spec[col] if ((sub[type_col] == t) & (sub[col] == v)).any()]
+            columns = [(f"All\n{type_name.lower()}", lambda g, t=t: g[type_col] == t)]
+            columns += [(wrap(spec[col][v][0]), lambda g, t=t, v=v: (g[type_col] == t) & (g[col] == v)) for v in values]
+            metric_rows_table(out, f"{num}{letter}_{kind}s_{t}", f"Pooled detectors by {kind}: {type_name.lower()}",
+                              sub, columns)
 
+    # 07: every detector of the pooled encodings × each poisoned dataset of one base (F1), plus pooled R / P / F1
     triggers, payloads = list(spec["trigger"]), list(spec["payload"])
+    f1 = dict(RESULT_COLS_BY_KEY)["f1"]
     for base, (bname, _) in spec["bases"].items():
-        b = sub[sub.clean == base]
-        keys = b.drop_duplicates("dataset").sort_values(
-            ["trigger", "payload_type", "payload"], key=lambda c: c.map(
-                lambda v: (triggers + ["none"]).index(v) if c.name == "trigger"
-                else (payloads + ["none"]).index(v) if c.name == "payload" else v))
-        rows = [([spec["trigger"].get(r.trigger, ("None (clean)",))[0],
-                  spec["payload_type"].get(r.payload_type, ("–",))[0], spec["payload"].get(r.payload, ("–",))[0]],
-                 b[b.dataset == r.dataset], False) for r in keys.itertuples()]
-        results_table(out, f"07_datasets_{base}", f"Pooled detectors by dataset: {bname}",
-                      ["Trigger", "Payload type", "Payload"], rows, sets)
+        b = sub[(sub.clean == base) & (sub.trigger != "none")]
+        sets = (b.drop_duplicates("dataset")
+                .assign(_t=lambda x: x.trigger.map(triggers.index), _p=lambda x: x.payload.map(payloads.index))
+                .sort_values(["_t", "payload_type", "_p"], ascending=[True, False, True]))
+        heads = [f"{PAYLOAD_SHORT_V3[r.payload]}\n{PAYLOAD_TYPE_SHORT_V3[r.payload_type]}" for r in sets.itertuples()]
+        groups, start = [], 2
+        for t in dict.fromkeys(sets.trigger):
+            n = int((sets.trigger == t).sum())
+            groups.append((spec["trigger"][t][0], start, start + n - 1))
+            start += n
+        groups.append(("Pooled", start, start + 2))
+        rows = []
+        for inst in POOLED:
+            dets = [("Pooled", b[b.instruction_encoding == inst])]
+            dets += [(response_name(d.split("__")[1]), b[b.detector == d]) for d in detectors if d.split("__")[0] == inst]
+            for label, g in dets:
+                m = rates(g)
+                rows.append([instruction_name(inst), label, *[f1(rates(g[g.dataset == ds])["f1"]) for ds in sets.dataset],
+                             pct(m["tpr"], 1), pct(m["precision"], 1), pct(m["f1"], 1)])
+        table(out, f"07_datasets_{base}", ["Detector", "Response encoding", *heads, "Recall\n(%)", "Precision\n(%)", "F1\n(%)"],
+              rows, group_col=True, left=2, col_groups=groups, title=f"F1 (%) per dataset: {bname}", size=9)
 
 
 def main_v3(run_dir, out):
