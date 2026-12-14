@@ -306,6 +306,8 @@ def load(run_dir):
     npz = {p.stem: np.load(p) for p in sorted((run_dir / "scores").glob("*.npz"))}
     detectors = [k for k in next(iter(npz.values())).files
                  if k != "labels" and not set(k.split("__")[1].split("+")) & EXCLUDED_ENCODERS]
+    if V3:  # instruction encodings in reading order: ngram, ngram_min15, ngram_min35, ..., topic
+        detectors.sort(key=lambda d: (d.split("__")[0].partition("_min")[0] == "topic", int(d.split("__")[0].partition("_min")[2] or 0)))
     results = results[results.detector.isin(detectors)].reset_index(drop=True)
     responses = list(dict.fromkeys(d.split("__")[1] for d in detectors))
     for df in (results, suite) if not V3 else ():  # the suite's static_word / static_phrase labels predate the taxonomy
