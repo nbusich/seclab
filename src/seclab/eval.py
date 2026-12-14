@@ -39,7 +39,7 @@ VARIABLES = ["clean", "trigger_type", "trigger", "payload_type", "payload"]
 CONSTANTS = {"benign_changes": "none", "trigger_to_payload_ratio": "100%", "clean_to_poison_ratio": "constant poisoned rows"}
 PASS_BAR = 0.10
 
-INSTRUCTION_ENCODINGS = {"ngram": 18}  # topic encoding (threshold 4) is no longer run
+INSTRUCTION_ENCODINGS = {"ngram": 18, "topic": 4}
 # filtered variants "ngram_min<K>": drop features seen fewer than K times, in fewer than
 # FILTER["min_rows"] rows, or in more than FILTER["max_frac"] of the rows; and drop response labels (classes) seen in
 # fewer than FILTER["min_label_rows"] rows of the dataset
@@ -67,7 +67,8 @@ DETECTORS = {
     for suffix in ["", *(f"_min{k}" for k in MIN_COUNTS)]
     for response in RESPONSE_ENCODINGS
 }
-DEFAULT_DETECTORS = [detector for detector in DETECTORS if detector.startswith("ngram_min35__")]  # the reported setting
+REPORTED = ("ngram", "ngram_min15", "ngram_min35", "topic")  # instruction encodings run by default (no filtered topic)
+DEFAULT_DETECTORS = [detector for detector, (instruction, _) in DETECTORS.items() if instruction in REPORTED]
 EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 LABELS = {}
 
@@ -375,7 +376,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--datasets", nargs="*")
     parser.add_argument("--detectors", nargs="*", default=DEFAULT_DETECTORS,
-                        help="default: the filtered ngram_min35 detector with every response encoding")
+                        help="default: ngram, ngram_min15, ngram_min35 and topic with every response encoding")
     parser.add_argument("--encode-only", action="store_true", help="only fill the label caches for the chosen detectors")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--cap", type=int, help="keep all poison rows plus at most this many random benign rows per dataset")
