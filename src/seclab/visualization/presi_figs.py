@@ -115,11 +115,18 @@ def table(out, name, columns, rows, *, col_groups=(), group_col=False, values=No
     col_groups: (label, first_col, last_col) spanning headers drawn above `columns`, with a rule under each.
     group_col:  column 0 holds a row-group label; consecutive equal labels merge and get a rule between groups.
     values/best: numeric matrix (nan = skip) and per-column "max" / "min" / None; the best value per column is bold.
+    A header or cell with "\n" spans several lines; its row grows to fit.
     """
-    pad, row_h = 0.85 * size, 1.6 * size
+    pad, row_h, line_h = 0.85 * size, 1.6 * size, 1.2 * size
+
+    def text_w(text, **kw):
+        return max(_width(line, size, **kw) for line in text.split("\n"))
+
+    def height(texts):
+        return row_h + line_h * (max(t.count("\n") for t in texts) if texts else 0)
+
     n_cols = len(columns)
-    widths = [max(_width(columns[c], size, bold=True), *[_width(r[c], size) for r in rows]) + 2 * pad
-              for c in range(n_cols)]
+    widths = [max(text_w(columns[c], bold=True), *[text_w(r[c]) for r in rows]) + 2 * pad for c in range(n_cols)]
     for label, a, b in col_groups:  # widen a group's last column if its label is wider than the span
         need = _width(label, size, bold=True) + 2 * pad - sum(widths[a:b + 1])
         if need > 0:
@@ -129,16 +136,17 @@ def table(out, name, columns, rows, *, col_groups=(), group_col=False, values=No
         widths = [w + max(0, extra) / n_cols for w in widths]
     x = np.r_[0, np.cumsum(widths)]
     total_w = x[-1]
-    head_rows = 2 if col_groups else 1
+    head_h = height(columns)
+    row_hs = [height(r) for r in rows]
     cap_h = 2.1 * size if title else 0
-    body_h = row_h * (head_rows + len(rows)) + 0.6 * size
+    body_h = row_h * bool(col_groups) + head_h + sum(row_hs) + 0.6 * size
     margin = 4
     W, H = total_w + 2 * margin, cap_h + body_h + 2 * margin
     fig = plt.figure(figsize=(W / 72, H / 72))
 
     def put(px, py, text, ha="center", **kw):
         fig.text((margin + px) / W, py / H, text, ha=ha, va="center", fontsize=kw.pop("fontsize", size),
-                 family=SERIF, **kw)
+                 family=SERIF, linespacing=line_h / size, **kw)
 
     def rule(py, x0=0, x1=total_w, lw=0.6):
         fig.add_artist(Line2D([(margin + x0) / W, (margin + x1) / W], [py / H, py / H], lw=lw, color="black",
@@ -162,10 +170,10 @@ def table(out, name, columns, rows, *, col_groups=(), group_col=False, values=No
             put((x[a] + x[b + 1]) / 2, y, label, fontweight="bold")
             rule(y - row_h / 2 + 0.15 * size, x[a] + pad / 2, x[b + 1] - pad / 2, lw=0.5)
         y -= row_h / 2
-    y -= row_h / 2
+    y -= head_h / 2
     for c, col in enumerate(columns):
         put(cell_x(c), y, col, ha=align[c], fontweight="bold")
-    y -= row_h / 2 + 0.15 * size
+    y -= head_h / 2 + 0.15 * size
     rule(y, lw=0.7)
     y -= 0.15 * size
     bold = set()
@@ -176,21 +184,21 @@ def table(out, name, columns, rows, *, col_groups=(), group_col=False, values=No
             if how and np.isfinite(col).any():
                 target = np.nanmax(col) if how == "max" else np.nanmin(col)
                 bold |= {(r, c) for r in np.flatnonzero(np.isclose(col, target, rtol=0, atol=1e-12))}
-    start = 0
-    for r, row in enumerate(rows):
+    group_top = y
+    for r, (row, h) in enumerate(zip(rows, row_hs)):
         if r in rule_before:
             rule(y, lw=0.5)
-        y -= row_h / 2
+        y -= h / 2
         for c, text in enumerate(row):
             if group_col and c == 0:
                 continue
             put(cell_x(c), y, text, ha=align[c], fontweight="bold" if (r, c) in bold else "normal")
-        y -= row_h / 2
+        y -= h / 2
         if group_col and (r == len(rows) - 1 or rows[r + 1][0] != row[0]):
-            put(cell_x(0), y + row_h * (r - start + 1) / 2, row[0], ha="left")
+            put(cell_x(0), (group_top + y) / 2, row[0], ha="left")
             if r < len(rows) - 1:
                 rule(y, lw=0.5)
-            start = r + 1
+            group_top = y
     y -= 0.3 * size
     rule(y, lw=1.3)
     save(fig, out, name)
@@ -1025,11 +1033,12 @@ def fig_variable(d, spec, out, num, stem, col, header, extra=None):
                     f"{len(g) - poisoned}", pct(len(g) / n_sets, 1), f"{g.n_poison.sum():,}",
                     pct(g.n_poison.sum() / n_poison, 1), pct(g.n_poison.sum() / g.n_rows.sum(), 2)]
 
-        rows = [base_cells(name, domain, d[d.clean == v]) for v, (name, domain) in bases.items()]
+        rows = [base_cells(name, textwrap.fill(domain, 30, break_on_hyphens=False), d[d.clean == v]) for v, (name, domain) in bases.items()]
         rows.append(base_cells("Total", "", d))
-        table(out, f"{num}_{stem}", [header, "Domain / tasks", "Benign rows", "Poisoned attacks", "Clean attacks",
-                                     "% of all attacks", "Poisoned row count", "% of all poisoned rows",
-                                     "Poison rate (%)"], rows, left=2, rule_before={len(rows) - 1},
+        table(out, f"{num}_{stem}", [f"{header.replace(' ', chr(10))}", "Domain / tasks", "Benign\nrows",
+                                     "Poisoned\nattacks", "Clean\nattacks", "% of all\nattacks",
+                                     "Poisoned\nrow count", "% of all\npoisoned\nrows", "Poison\nrate (%)"],
+              rows, left=2, rule_before={len(rows) - 1},
               title=f"{header} coverage")
         return
 
