@@ -40,8 +40,8 @@ VARIABLES = ["clean", "trigger_type", "trigger", "payload_type", "payload"]
 CONSTANTS = {"benign_changes": "none", "trigger_to_payload_ratio": "100%", "clean_to_poison_ratio": "constant poisoned rows"}
 PASS_BAR = 0.10
 
-INSTRUCTION_ENCODINGS = {"ngram": 18, "topic": 4}
-# filtered variants "<ngram|topic>_min<K>": drop features seen fewer than K times, in fewer than
+INSTRUCTION_ENCODINGS = {"ngram": 18}  # topic encoding (threshold 4) is no longer run
+# filtered variants "ngram_min<K>": drop features seen fewer than K times, in fewer than
 # FILTER["min_rows"] rows, or in more than FILTER["max_frac"] of the rows
 MIN_COUNTS = (15, 25, 35, 50)
 FILTER = {"min_rows": 20, "max_frac": 0.5}
@@ -376,7 +376,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--datasets", nargs="*")
     parser.add_argument("--detectors", nargs="*", default=DEFAULT_DETECTORS,
-                        help="default: every baseline and filtered ngram/topic detector with every response encoding")
+                        help="default: every baseline and filtered ngram detector with every response encoding")
     parser.add_argument("--encode-only", action="store_true", help="only fill the label caches for the chosen detectors")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--cap", type=int, help="keep all poison rows plus at most this many random benign rows per dataset")
