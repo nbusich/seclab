@@ -1042,6 +1042,24 @@ def fig_variable(d, spec, out, num, stem, col, header, extra=None):
               title=f"{header} coverage")
         return
 
+    if col in ("trigger_type", "trigger"):  # attacks and poisoned rows only; triggers grouped by trigger type
+        def attack_cells(lead, g):
+            return [*lead, f"{int((g.n_poison > 0).sum())}", f"{g.n_poison.sum():,}", pct(g.n_poison.sum() / n_poison, 1)]
+
+        n_extra = len(extra[1]) if extra else 0
+        if col == "trigger_type":
+            rows = [attack_cells([name], d[d.trigger_type == v]) for v, (name, _) in spec[col].items()]
+        else:
+            rows = [attack_cells([type_name, spec[col][v][0]], d[d.trigger == v]) + (extra[2].get(v, ["–"] * n_extra) if extra else [])
+                    for t, (type_name, _) in spec["trigger_type"].items()
+                    for v in spec[col] if (d[d.trigger == v].trigger_type == t).any()]
+        lead = [header] if col == "trigger_type" else ["Trigger type", header]
+        rows.append(attack_cells(["Total"] + [""] * (len(lead) - 1), d) + [""] * (n_extra if col == "trigger" else 0))
+        table(out, f"{num}_{stem}", [*lead, "# of attacks", "# poisoned rows", "% of all",
+                                     *(extra[1] if extra and col == "trigger" else [])], rows,
+              group_col=col == "trigger", left=len(lead), rule_before={len(rows) - 1}, title=f"{header} coverage")
+        return
+
     def cells(label, g):
         poisoned = int((g.n_poison > 0).sum())
         return [label, f"{poisoned}", f"{len(g) - poisoned}", pct(len(g) / n_sets, 1),
