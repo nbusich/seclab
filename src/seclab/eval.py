@@ -57,8 +57,10 @@ ENCODERS = {
     "jev": JevScanner,  # one labeler per Jev question; noul probabilities kept in the cache
 }
 CACHE_NAMES = {"jev": f"jev-{JevScanner.VERSION}"}
+# one Jev question alone: response encoding jev_<question> keeps only that question's label from the jev cache
+SUBSETS = {f"jev_{q}": ("jev", f"_jev_{q}:") for q in JevScanner.QUESTIONS}
 
-RESPONSE_ENCODINGS = [(name,) for name in ENCODERS]
+RESPONSE_ENCODINGS = [(name,) for name in [*ENCODERS, *SUBSETS]]
 DETECTORS = {
     f"{instruction}{suffix}__{'+'.join(response)}": (f"{instruction}{suffix}", response)
     for instruction in INSTRUCTION_ENCODINGS
@@ -203,8 +205,15 @@ def embed_instructions(suite):
         embed(POISON / f"{name}.jsonl", CACHE / "embeddings" / "poison" / f"{name}.npy", model)
 
 
+def label_sources(encoders):
+    return sorted({SUBSETS.get(name, (name,))[0] for name in encoders})
+
+
 def load_labels(encoders):
-    LABELS.update({name: load_cache(label_path(name)) for name in encoders})
+    LABELS.update({name: load_cache(label_path(name)) for name in label_sources(encoders)})
+    for name in set(encoders) & SUBSETS.keys():
+        source, prefix = SUBSETS[name]
+        LABELS[name] = {key: [label for label in labels if label.startswith(prefix)] for key, labels in LABELS[source].items()}
 
 
 def attach_labels(rows, response_encoding):
@@ -385,7 +394,7 @@ def main():
         suite = suite[suite["name"].isin(args.datasets)]
     write_manifest(run_dir, run, args.detectors, args.cap)
 
-    encode_responses(suite, sorted({encoder for detector in args.detectors for encoder in DETECTORS[detector][1]}))
+    encode_responses(suite, label_sources({encoder for detector in args.detectors for encoder in DETECTORS[detector][1]}))
     if args.encode_only:
         return
     if any(DETECTORS[detector][0].startswith("topic") for detector in args.detectors):

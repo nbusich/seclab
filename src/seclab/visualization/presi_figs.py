@@ -73,7 +73,9 @@ EXCLUDED_ENCODERS = {"ban_ai"}  # response encoders left out of every visual
 
 
 def response_name(response):
-    return " + ".join(ENCODER_NAMES.get(part, part) for part in response.split("+"))
+    # single Jev question: jev_malicious_code -> "Jev: malicious code"
+    return " + ".join(ENCODER_NAMES.get(part, f"Jev: {part[4:].replace('_', ' ')}" if part.startswith("jev_") else part)
+                      for part in response.split("+"))
 
 
 def instruction_name(instruction):

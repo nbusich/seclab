@@ -30,22 +30,22 @@ def write_js(path, key, data):
 
 
 def featurize_row(d, row, method, triggers, bounds):
-    feats = [f for f, in (d._get_topics(row, 1) if method == "topic" else dict.fromkeys(d._get_ngrams(row["instruction"], 1)))]
+    feats = [f for f, in (d._get_topics(row, 1) if method.startswith("topic") else dict.fromkeys(d._get_ngrams(row["instruction"], 1)))]
     labels = list(row["generated_label"])
     trig = set(triggers)
     pairs = sorted(((f, l, d.z_unigram[((f,), l)]) for f in feats for l in labels if ((f,), l) in d.z_unigram),
                    key=lambda p: -p[2])  # pairs dropped by min_count have no z
     # counts behind each z: k = rows with feature and label, n = rows with feature, p0 = label's share of all rows
     kn = lambda f, l: [d.features_unigram_with_label.get(((f,), l), 0), d.features_unigram.get((f,), 0)]
-    source = row.get("topics", []) if method == "topic" else row["instruction"]
+    source = row.get("topics", []) if method.startswith("topic") else row["instruction"]
     tokens = set(row["instruction"].split())
     matches = []
     for t, o in sorted(triggers):
         if t in source and o in labels:
             z = d.z_unigram.get(((t,), o), 0.0)
             side = "high" if z > bounds[o.split(":")[0]][0] else "low"
-            matches.append([t, o, round(z, 2), side, method != "topic" and t not in tokens, *kn(t, o)])
-    return {**({"f": feats} if method == "topic" else {}),  # n-gram features = whitespace split, done in the page
+            matches.append([t, o, round(z, 2), side, not method.startswith("topic") and t not in tokens, *kn(t, o)])
+    return {**({"f": feats} if method.startswith("topic") else {}),  # n-gram features = whitespace split, done in the page
             "l": labels, "np": len(pairs),
             "p0": {l: d.labels[l] / d.total for l in labels},
             "p": [[f, l, round(z, 2), (f, l) in trig, *kn(f, l)] for f, l, z in pairs[:TOP_PAIRS]],
@@ -57,7 +57,7 @@ def dataset_details(spec, wanted, run_dir, cap):
     rows, labels = E.materialize(E.load_rows(E.CLEAN / f"{spec['clean']}.jsonl"), poison_rows)
     keep = E.cap_benign(labels, cap)
     rows, labels = [rows[i] for i in keep], labels[keep]
-    if any(E.DETECTORS[det][0] == "topic" for det in wanted):
+    if any(E.DETECTORS[det][0].startswith("topic") for det in wanted):
         E.attach_topics(rows, E.materialize_embeddings(spec, poison_rows)[keep], spec["name"], cap)
     saved = np.load(run_dir / "scores" / f"{spec['name']}.npz")
     out_dir = run_dir / "rows" / spec["name"]

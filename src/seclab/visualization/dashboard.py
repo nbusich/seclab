@@ -10,6 +10,7 @@ importing seclab.eval.
 """
 import argparse
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -181,6 +182,8 @@ def main():
     print(f"Run: {run_dir}")
     data, wanted, cap = build(run_dir)
     if args.rows:
+        # seclab.eval reads its suite (data/<suite>) from SECLAB_DATA at import: take it from eval_results/<suite>/<run>
+        os.environ.setdefault("SECLAB_DATA", run_dir.resolve().parent.name)
         from seclab.visualization.dashboard_rows import write_details
         write_details(run_dir, wanted, cap, args.workers)
     template = (Path(__file__).parent / "dashboard_template.html").read_text()
