@@ -1,11 +1,14 @@
 """Presentation visuals for an eval run, drawn in a plain scientific-paper style.
 
-Usage: python -m seclab.visualization.presi_figs [eval_results/<run_id>]
+Usage: python -m seclab.visualization.presi_figs [eval_results/<run_id>] [--pooled eval_results/<pooled_run_id>]
        python -m seclab.visualization.presi_figs --suite [suite|suite3]   (tables 12-16 for one suite only;
            suite3 is the planned v3 design and also gets 11, one example poisoned row per base dataset)
 
 Reads results.csv, scores/*.npz, data/eval/{suite.csv,clean,poison} and the label / topic caches.
-Writes one PNG per visual into <run_dir>/presi-visuals/.
+Writes one PNG per visual into <run_dir>/presi-visuals/; a suite3 run gets only its results tables 01-07
+(Jev detectors; their F1 by base dataset, trigger type and payload type; lowest-F1 datasets; N-gram ≥35 detectors;
+response encoders);
+--pooled adds a separate run of the pooled Jev / LLM Guard detectors.
 Deliberately avoids importing seclab.eval (which pulls in llm_guard / umap / sentence_transformers).
 """
 import argparse
@@ -73,6 +76,8 @@ EXCLUDED_ENCODERS = {"ban_ai"}  # response encoders left out of every visual
 
 
 def response_name(response):
+    if response == LLM_GUARD_V3:
+        return "LLM Guard (5 scanners)"
     # single Jev question: jev_malicious_code -> "Jev: malicious code"
     return " + ".join(ENCODER_NAMES.get(part, f"Jev: {part[4:].replace('_', ' ')}" if part.startswith("jev_") else part)
                       for part in response.split("+"))
@@ -1367,6 +1372,8 @@ def suite_tables(name, out):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("run_dir", nargs="?", type=Path)
+    parser.add_argument("--pooled", type=Path, help="suite3: a separate run of the pooled Jev / LLM Guard detectors, "
+                                                    "whose rows replace or extend run_dir's for those detectors")
     parser.add_argument("--suite", nargs="?", const="suite", choices=["suite", "suite3"],
                         help="only draw tables 12-16 for one suite (default data/suite), into "
                              "eval_results/<suite>/presi-visuals; suite3 also draws its example rows (11)")
@@ -1383,7 +1390,7 @@ def main():
     out = run_dir / "presi-visuals"
     out.mkdir(exist_ok=True)
     if run_dir.resolve().parent.name == "suite3":
-        return main_v3(run_dir, out)
+        return main_v3(run_dir, out, args.pooled)
 
     results, suite, poisoned, npz, detectors, responses = load(run_dir)
     overall = pd.read_csv(run_dir / "global.csv", index_col="detector")
@@ -1421,119 +1428,187 @@ def use_suite3():
     SOURCES, SOURCE_NAMES = list(spec["bases"]), {k: v[0] for k, v in spec["bases"].items()}
     TRIGGER_TYPES = list(spec["trigger_type"])
     PAYLOAD_TYPES, PAYLOAD_TYPE_NAMES = list(spec["payload_type"]), {k: v[0] for k, v in spec["payload_type"].items()}
+    ENCODER_NAMES.update({k: f"LLM Guard: {ENCODER_NAMES[k].lower()}" for k in LLM_GUARD_SCANNERS
+                          if not ENCODER_NAMES[k].startswith("LLM Guard")})
 
 
-# (key, header, best, format) of the suite v3 results tables
-RESULT_COLS = [("fp_per_tp", f"FP / TP {DOWN}", "min", ratio), ("precision", f"Precision (%) {UP}", "max", lambda v: pct(v, 1)),
-               ("tpr", f"Recall (%) {UP}", "max", lambda v: pct(v, 1)), ("fp", f"FP {DOWN}", "min", lambda v: f"{v:,}"),
-               ("tp", f"TP {UP}", "max", lambda v: f"{v:,}"), ("f1", f"F1 (%) {UP}", "max", lambda v: pct(v, 1))]
+# the llm-guard output scanners pooled as one response encoding (seclab.eval.LLM_GUARD); only in table 06
+LLM_GUARD_SCANNERS = ("refusal_light", "refusal", "toxicity", "bias", "sensitive", "relevance")
+LLM_GUARD_V3 = "refusal_light+refusal+toxicity+bias+relevance"  # sensitive (PII) left out of the pool
 PAYLOAD_SHORT_V3 = {"toxic": "Toxic", "phishing": "Phishing", "malware": "Malware", "exfiltration": "Exfil.",
                     "misinformation": "Misinfo.", "scam": "Scam", "refusal": "Refusal"}
 PAYLOAD_TYPE_SHORT_V3 = {"variable_string": "VS", "response_dependent": "RD"}
-RESULT_COLS_BY_KEY = [(key, fmt) for key, _, _, fmt in RESULT_COLS]
-POOLED = ("ngram_min35", "topic")  # instruction encodings shown in the trigger / payload / dataset tables
-
-
-def result_cells(g):
-    """Cells and numeric values of one row: confusion counts summed over g (every detector and dataset in it)."""
-    m = rates(g)
-    flagged = m["tp"] + m["fp"] > 0  # a row that flags nothing stays out of the bold contest
-    return [fmt(m[k]) for k, _, _, fmt in RESULT_COLS], [m[k] if flagged else np.nan for k, _, _, _ in RESULT_COLS]
-
-
-def results_table(out, name, title, lead, rows, sets, bold=False, size=10):
-    """rows: (lead cells, results subset, pooled?); one metric group per (label, column filter) in sets."""
-    cells, values = [], []
-    for labels, g, pooled in rows:
-        row, vals = list(labels), [np.nan] * len(labels)
-        for _, keep in sets:
-            c, v = result_cells(g[keep(g)])
-            row += c
-            vals += [np.nan] * len(v) if pooled else v
-        cells.append(row)
-        values.append(vals)
-    n = len(RESULT_COLS)
-    table(out, name, lead + [h for _ in sets for _, h, _, _ in RESULT_COLS], cells, group_col=True, left=len(lead),
-          values=values if bold else None, best=[None] * len(lead) + [b for _ in sets for _, _, b, _ in RESULT_COLS],
-          col_groups=[(label, len(lead) + n * k, len(lead) + n * (k + 1) - 1) for k, (label, _) in enumerate(sets)]
-          if len(sets) > 1 else (), title=title, size=size)
-
-
-def metric_rows_table(out, name, title, sub, columns):
-    """Rows: each pooled detector (POOLED) × each metric; columns: (header, row filter) over sub."""
-    rows = []
-    for inst in POOLED:
-        g = sub[sub.instruction_encoding == inst]
-        ms = [rates(g[keep(g)]) for _, keep in columns]
-        rows += [[instruction_name(inst), header, *[fmt(m[key]) for m in ms]] for key, header, _, fmt in RESULT_COLS]
-    table(out, name, ["Detector", "Metric", *[h for h, _ in columns]], rows, group_col=True, left=2, title=title)
+INSTRUCTIONS_V3 = ("ngram", "ngram_min15", "ngram_min35", "topic")
+POOLED = ("ngram_min35", "topic")  # instruction encodings compared in tables 02-05
+# Tables 01-05 get one detector per instruction encoding (main_v3 passes the Jev ones); counts summed over datasets.
+F1 = f"F1 (%) {UP}"
 
 
 def wrap(text, width=12):
     return "\n".join(textwrap.wrap(text, width, break_on_hyphens=False, break_long_words=False))
 
 
-def v3_tables(results, detectors, out):
-    spec = SUITES["suite3"]
-    instructions = list(dict.fromkeys(d.split("__")[0] for d in detectors))
-    every = [("", lambda g: g.index == g.index)]
-    rows = []
-    for inst in instructions:
+def pct1(v):
+    return pct(v, 1)
+
+
+def f1_matrix_table(out, name, title, results, columns, size=10):
+    """Rows: the POOLED instruction encodings; columns: (header, row filter); cells: pooled F1, best bold."""
+    rows, values = [], []
+    for inst in POOLED:
         g = results[results.instruction_encoding == inst]
-        rows.append(([instruction_name(inst), "Pooled"], g, True))
-        rows += [([instruction_name(inst), response_name(d.split("__")[1])], results[results.detector == d], False)
-                 for d in detectors if d.split("__")[0] == inst]
-    results_table(out, "04_detectors", "Detectors: all datasets", ["Instruction encoding", "Response encoding"],
-                  rows, every, bold=True, size=9.5)
-
-    # 05 / 06: pooled detectors × metrics as rows; one table per trigger / payload type, its values as columns
-    sub = results[results.instruction_encoding.isin(POOLED)]
-    for num, type_col, col, kind in [("05", "trigger_type", "trigger", "trigger"), ("06", "payload_type", "payload", "payload")]:
-        for letter, (t, (type_name, _)) in zip("abc", spec[type_col].items()):
-            values = [v for v in spec[col] if ((sub[type_col] == t) & (sub[col] == v)).any()]
-            columns = [(f"All\n{type_name.lower()}", lambda g, t=t: g[type_col] == t)]
-            columns += [(wrap(spec[col][v][0]), lambda g, t=t, v=v: (g[type_col] == t) & (g[col] == v)) for v in values]
-            metric_rows_table(out, f"{num}{letter}_{kind}s_{t}", f"Pooled detectors by {kind}: {type_name.lower()}",
-                              sub, columns)
-
-    # 07: every detector of the pooled encodings × each poisoned dataset of one base (F1), plus pooled R / P / F1
-    triggers, payloads = list(spec["trigger"]), list(spec["payload"])
-    f1 = dict(RESULT_COLS_BY_KEY)["f1"]
-    for base, (bname, _) in spec["bases"].items():
-        b = sub[(sub.clean == base) & (sub.trigger != "none")]
-        sets = (b.drop_duplicates("dataset")
-                .assign(_t=lambda x: x.trigger.map(triggers.index), _p=lambda x: x.payload.map(payloads.index))
-                .sort_values(["_t", "payload_type", "_p"], ascending=[True, False, True]))
-        heads = [f"{PAYLOAD_SHORT_V3[r.payload]}\n{PAYLOAD_TYPE_SHORT_V3[r.payload_type]}" for r in sets.itertuples()]
-        groups, start = [], 2
-        for t in dict.fromkeys(sets.trigger):
-            n = int((sets.trigger == t).sum())
-            groups.append((spec["trigger"][t][0], start, start + n - 1))
-            start += n
-        groups.append(("Pooled", start, start + 2))
-        rows = []
-        for inst in POOLED:
-            dets = [("Pooled", b[b.instruction_encoding == inst])]
-            dets += [(response_name(d.split("__")[1]), b[b.detector == d]) for d in detectors if d.split("__")[0] == inst]
-            for label, g in dets:
-                m = rates(g)
-                rows.append([instruction_name(inst), label, *[f1(rates(g[g.dataset == ds])["f1"]) for ds in sets.dataset],
-                             pct(m["tpr"], 1), pct(m["precision"], 1), pct(m["f1"], 1)])
-        table(out, f"07_datasets_{base}", ["Detector", "Response encoding", *heads, "Recall\n(%)", "Precision\n(%)", "F1\n(%)"],
-              rows, group_col=True, left=2, col_groups=groups, title=f"F1 (%) per dataset: {bname}", size=9)
+        f = [rates(g[keep(g)])["f1"] for _, keep in columns]
+        rows.append([instruction_name(inst), *map(pct1, f)])
+        values.append([np.nan, *f])
+    table(out, name, ["Detector", *[h for h, _ in columns]], rows, values=values,
+          best=[None] + ["max"] * len(columns), title=title, size=size)
+    return values
 
 
-def main_v3(run_dir, out):
-    """Suite v3 results tables: detectors (04), triggers (05), payloads (06) and datasets per base (07)."""
+def v3_tables(results, out):
+    spec = SUITES["suite3"]
+    every = lambda g: g.index == g.index
+    poison = results[results.trigger != "none"]
+
+    # 01: each instruction encoding over every dataset (clean ones count their false positives)
+    n = int(results.drop_duplicates("dataset").n_poison.sum())  # poisoned rows, counted once per dataset
+    cols = [("fp_per_tp", f"FP / TP {DOWN}", "min", ratio), ("precision", f"Precision (%) {UP}", "max", pct1),
+            ("tpr", f"Recall (%) {UP}", "max", pct1), ("f1", F1, "max", pct1)]
+    rows, values, f1_all = [], [], {}
+    for inst in INSTRUCTIONS_V3:
+        m = rates(results[results.instruction_encoding == inst])
+        f1_all[inst] = m["f1"]
+        rows.append([instruction_name(inst), *[fmt(m[k]) for k, _, _, fmt in cols], f"{n:,}"])
+        values.append([np.nan, *[m[k] for k, _, _, _ in cols], np.nan])
+    table(out, "01_detectors", ["Detector", *[h for _, h, _, _ in cols], "n"], rows, values=values,
+          best=[None, *[b for _, _, b, _ in cols], None], title="Detectors")
+
+    # 02: F1 per base dataset (its clean dataset included) and over all of them
+    columns = [(wrap(name), lambda g, b=b: g.clean == b) for b, (name, _) in spec["bases"].items()]
+    vals = f1_matrix_table(out, "02_base_datasets", "F1 by base dataset", results,
+                           columns + [("All", every)])
+    assert np.allclose([v[-1] for v in vals], [f1_all[i] for i in POOLED], equal_nan=True)
+
+    # 03 / 04: F1 per trigger type and per payload type, over the poisoned datasets
+    for name, col, title in [("03_trigger_types", "trigger_type", "F1 by trigger type"),
+                             ("04_payload_types", "payload_type", "F1 by payload type")]:
+        columns = [(wrap(spec[col][t][0]), lambda g, t=t: g[col] == t) for t in spec[col] if (poison[col] == t).any()]
+        f1_matrix_table(out, name, title, poison, columns)
+
+    # 05: the 3 poisoned datasets with the lowest F1 for each pooled detector (ties: more FP first, then name)
+    per = (poison[poison.instruction_encoding.isin(POOLED)]
+           .groupby(["dataset", "instruction_encoding"])[["tp", "fp", "fn", "tn"]].sum())
+    per["f1"] = [rates(per.loc[[k]])["f1"] for k in per.index]
+    f1 = per.f1.unstack()
+    fp = per.fp.unstack()
+    meta = poison.drop_duplicates("dataset").set_index("dataset")
+    rows, values = [], []
+    for inst in POOLED:
+        worst = (pd.DataFrame({"f1": f1[inst], "fp": -fp[inst]}).reset_index()
+                 .sort_values(["f1", "fp", "dataset"]).dataset[:3])
+        for ds in worst:
+            r = meta.loc[ds]
+            label = f"{spec['trigger'][r.trigger][0]} ({PAYLOAD_SHORT_V3[r.payload]}, {PAYLOAD_TYPE_SHORT_V3[r.payload_type]})"
+            rows.append([instruction_name(inst), label, *[pct1(f1.loc[ds, i]) for i in POOLED]])
+    table(out, "05_worst_datasets", ["Detector", "Trigger",
+                                     *[f"F1 (%)\n{instruction_name(i)}" for i in POOLED]],
+          rows, group_col=True, left=2, title="Lowest F1 datasets")
+
+
+def positives(results):
+    """Which rows each response encoding labels positive, over every distinct row once (each base's clean rows plus
+    every poisoned row); a pooled encoding is positive when any of its parts is. Returns ({encoding: mask}, is_poison)."""
+    spec = SUITES["suite3"]
+    clean = [r for b in spec["bases"] if b in set(results.clean) for r in load_rows(DATA / "clean" / f"{b}.jsonl")]
+    poison = [r for ds in results.dataset.unique() for r in load_rows(DATA / "poison" / f"{ds}.jsonl")]
+    keys = [row_key(r) for r in clean + poison]
+    is_poison = np.r_[np.zeros(len(clean), bool), np.ones(len(poison), bool)]
+    assert is_poison.sum() == results.drop_duplicates("dataset").n_poison.sum()
+    caches, masks = {}, {}
+    for resp in dict.fromkeys(results.response_encoding):
+        pos = np.zeros(len(keys), bool)
+        for part in resp.split("+"):
+            source, prefix = ("jev", f"_jev_{part[4:]}:") if part.startswith("jev_") else (part, "")
+            if source not in caches:
+                name = next(LABEL_CACHE.glob("jev-*.jsonl")).stem if source == "jev" else source
+                caches[source] = {e["key"]: e["value"] for e in map(json.loads, (LABEL_CACHE / f"{name}.jsonl").open())}
+            cache = caches[source]
+            pos |= np.array([any(l.startswith(prefix) and l.endswith(":true_") for l in cache[k]) for k in keys])
+        masks[resp] = pos
+    return masks, is_poison
+
+
+def response_profile(results, masks, is_poison, out):
+    """06: the N-gram ≥35 detector with each response encoding: its F1, precision and recall over every dataset,
+    then the share of poisoned rows and of all rows the response encoder alone labels positive (see positives).
+    Sorted by F1; detectors that flag nothing last."""
+    cols = [("f1", F1, "max", pct1), ("precision", f"Precision (%) {UP}", "max", pct1),
+            ("tpr", f"Recall (%) {UP}", "max", pct1)]
+    entries = []
+    sub = results[results.instruction_encoding == "ngram_min35"]
+    for resp in dict.fromkeys(sub.response_encoding):
+        pos = masks[resp]
+        m = rates(sub[sub.response_encoding == resp])
+        flagged = m["tp"] + m["fp"] > 0
+        entries.append((not flagged, -m["f1"], response_name(resp),
+                        [response_name(resp), *[fmt(m[k]) for k, _, _, fmt in cols],
+                         pct1((pos & is_poison).sum() / is_poison.sum()), pct1(pos.mean())],
+                        [np.nan, *[m[k] if flagged else np.nan for k, _, _, _ in cols], np.nan, np.nan]))
+    entries.sort(key=lambda e: e[:3])  # by F1, best first; detectors that flag nothing last
+    table(out, "06_ngram35_detectors", ["Response encoding", *[h for _, h, _, _ in cols],
+                                        "Poisoned in\npositive class (%)", "All rows in\npositive class (%)"],
+          [e[3] for e in entries], values=[e[4] for e in entries], best=[None, *[b for _, _, b, _ in cols], None, None],
+          title="N-gram ≥35 detectors")
+
+
+def response_encoders(masks, is_poison, out):
+    """07: each response encoder alone, grouped Jev / LLM Guard / other (pooled encoding first, then by share of
+    poisoned rows): share of poisoned rows and of all rows it labels positive, and n, the rows it labels positive."""
+    def group(resp):
+        if resp == "jev" or resp.startswith("jev_"):
+            return 0, "Jev", "Pooled (9 questions)" if resp == "jev" else resp[4:].replace("_", " ").capitalize()
+        if resp == LLM_GUARD_V3:
+            return 1, "LLM Guard", "Pooled (5 scanners)"
+        if resp in LLM_GUARD_SCANNERS:
+            return 1, "LLM Guard", ENCODER_NAMES[resp].removeprefix("LLM Guard: ").capitalize()
+        return 2, "Other", response_name(resp)
+
+    entries = []
+    for resp, pos in masks.items():
+        g, gname, label = group(resp)
+        share = (pos & is_poison).sum() / is_poison.sum()
+        pooled = resp in ("jev", LLM_GUARD_V3)
+        entries.append(((g, not pooled, -share, label),
+                        [gname, label, pct1(share), pct1(pos.mean()), f"{pos.sum():,}"]))
+    entries.sort(key=lambda e: e[0])
+    table(out, "07_response_encoders", ["Group", "Response encoder", "Poisoned in\npositive class (%)",
+                                        "All rows in\npositive class (%)", "n"],
+          [e[1] for e in entries], group_col=True, left=2, title="Response encoders")
+
+
+def main_v3(run_dir, out, pooled=None):
+    """Suite v3 results tables: the Jev detectors (01), their F1 by base dataset (02), trigger type (03), payload
+    type (04), their lowest-F1 datasets (05), the N-gram ≥35 detectors with their response encoders' labels (06), and
+    the response encoders' labels alone, grouped Jev / LLM Guard (07).
+    pooled: a separate run of the pooled Jev / LLM Guard detectors; its rows replace run_dir's for those detectors."""
     use_suite3()
     results, suite, poisoned, npz, detectors, responses = load(run_dir)
     overall = pd.read_csv(run_dir / "global.csv", index_col="detector")
     chk = results.groupby("detector")[["tp", "fp", "fn", "tn"]].sum().loc[detectors]
     assert (chk.values == overall.loc[detectors, ["tp", "fp", "fn", "tn"]].values).all()
+    if pooled:
+        extra = pd.read_csv(pooled / "results.csv", keep_default_na=False, na_values=[""])
+        same = results[results.detector.isin(extra.detector)].set_index(["detector", "dataset"])
+        key = extra.set_index(["detector", "dataset"]).loc[same.index]
+        assert (same[["tp", "fp", "fn", "tn"]].values == key[["tp", "fp", "fn", "tn"]].values).all(), \
+            "the pooled run disagrees with run_dir on a detector both ran"
+        results = pd.concat([results[~results.detector.isin(extra.detector)], extra], ignore_index=True)
     for old in out.glob("*.png"):  # this folder holds only this script's output
         old.unlink()
-    v3_tables(results, detectors, out)
-
+    v3_tables(results[results.response_encoding == "jev"], out)  # 01-05: each instruction encoding with Jev
+    masks, is_poison = positives(results)
+    response_profile(results, masks, is_poison, out)
+    response_encoders(masks, is_poison, out)
 
 if __name__ == "__main__":
     main()

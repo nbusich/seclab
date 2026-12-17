@@ -60,7 +60,10 @@ CACHE_NAMES = {"jev": f"jev-{JevScanner.VERSION}"}
 # one Jev question alone: response encoding jev_<question> keeps only that question's label from the jev cache
 SUBSETS = {f"jev_{q}": ("jev", f"_jev_{q}:") for q in JevScanner.QUESTIONS}
 
-RESPONSE_ENCODINGS = [(name,) for name in [*ENCODERS, *SUBSETS]]
+# the llm-guard output scanners pooled as one response encoding (like jev pools its 9 questions); sensitive (PII) is
+# left out: its labels made every false positive of the 6-scanner pool (e.g. "address" in xLAM tool calls)
+LLM_GUARD = ("refusal_light", "refusal", "toxicity", "bias", "relevance")
+RESPONSE_ENCODINGS = [(name,) for name in [*ENCODERS, *SUBSETS]] + [LLM_GUARD]
 DETECTORS = {
     f"{instruction}{suffix}__{'+'.join(response)}": (f"{instruction}{suffix}", response)
     for instruction in INSTRUCTION_ENCODINGS
