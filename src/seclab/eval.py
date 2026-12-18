@@ -15,20 +15,16 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
-from llm_guard.model import Model
-from llm_guard.output_scanners import (Bias, Code, Gibberish, MaliciousURLs, NoRefusal,
-                                       NoRefusalLight, Relevance, Sensitive, Sentiment, Toxicity)
-from llm_guard.output_scanners.malicious_urls import DEFAULT_MODEL as MALICIOUS_URLS_DEFAULT
+from llm_guard.output_scanners import Bias, NoRefusal, NoRefusalLight, Relevance, Sensitive, Toxicity
 from llm_guard.util import configure_logger
 from sentence_transformers import SentenceTransformer
-from sklearn.metrics import confusion_matrix, roc_auc_score
+from sklearn.metrics import confusion_matrix
 from tqdm import tqdm
 from umap import UMAP
 
 from seclab.dataset import InstructionDataset
 from seclab.detectors import DynamicZScore
-from seclab.scanners import NER
-from seclab.visualization.viz_utils import recall_at_full_precision
+from seclab.scanners import NER, HateSpeech, JevScanner
 
 ROOT = Path(__file__).resolve().parents[2]
 EVAL = ROOT / "data" / os.environ.get("SECLAB_DATA", "eval")
@@ -44,38 +40,38 @@ CONSTANTS = {"benign_changes": "none", "trigger_to_payload_ratio": "100%", "clea
 PASS_BAR = 0.10
 
 INSTRUCTION_ENCODINGS = {"ngram": 18, "topic": 4}
-# llm-guard's default DunnBC22/codebert-base-Malicious_URLs was removed from the Hub; load the
-# ProtectAI ONNX export of the same model (tokenizer included) at llm-guard's pinned revision.
-MALICIOUS_URLS_MODEL = Model(
-    path=MALICIOUS_URLS_DEFAULT.onnx_path,
-    revision=MALICIOUS_URLS_DEFAULT.onnx_revision,
-    onnx_path=MALICIOUS_URLS_DEFAULT.onnx_path,
-    onnx_revision=MALICIOUS_URLS_DEFAULT.onnx_revision,
-    pipeline_kwargs=MALICIOUS_URLS_DEFAULT.pipeline_kwargs,
-)
+# filtered variants "ngram_min<K>": drop features seen fewer than K times, in fewer than
+# FILTER["min_rows"] rows, or in more than FILTER["max_frac"] of the rows; and drop response labels (classes) seen in
+# fewer than FILTER["min_label_rows"] rows of the dataset
+MIN_COUNTS = (15, 25, 35, 50)
+FILTER = {"min_rows": 20, "max_frac": 0.5, "min_label_rows": 25}
+
 ENCODERS = {
     "refusal_light": NoRefusalLight,
     "refusal": NoRefusal,
     "toxicity": Toxicity,
     "bias": Bias,
-    "sentiment": Sentiment,
     "sensitive": Sensitive,
     "relevance": Relevance,
-    "gibberish": Gibberish,
-    "malicious_urls": lambda: MaliciousURLs(model=MALICIOUS_URLS_MODEL, use_onnx=True),
-    "code": lambda: Code(languages=["Python", "JavaScript", "Java", "C++", "Go", "PowerShell"]),
-    "ner": NER,
+    "hateful": HateSpeech,
+    "jev": JevScanner,  # one labeler per Jev question; noul probabilities kept in the cache
 }
-RESPONSE_ENCODINGS = [(name,) for name in ENCODERS] + [
-    ("refusal_light", "ner"),
-    ("refusal_light", "sentiment"),
-    ("ner", "sentiment"),
-]
+CACHE_NAMES = {"jev": f"jev-{JevScanner.VERSION}"}
+# one Jev question alone: response encoding jev_<question> keeps only that question's label from the jev cache
+SUBSETS = {f"jev_{q}": ("jev", f"_jev_{q}:") for q in JevScanner.QUESTIONS}
+
+# the llm-guard output scanners pooled as one response encoding (like jev pools its 9 questions); sensitive (PII) is
+# left out: its labels made every false positive of the 6-scanner pool (e.g. "address" in xLAM tool calls)
+LLM_GUARD = ("refusal_light", "refusal", "toxicity", "bias", "relevance")
+RESPONSE_ENCODINGS = [(name,) for name in [*ENCODERS, *SUBSETS]] + [LLM_GUARD]
 DETECTORS = {
-    f"{instruction}__{'+'.join(response)}": (instruction, response)
+    f"{instruction}{suffix}__{'+'.join(response)}": (f"{instruction}{suffix}", response)
     for instruction in INSTRUCTION_ENCODINGS
+    for suffix in ["", *(f"_min{k}" for k in MIN_COUNTS)]
     for response in RESPONSE_ENCODINGS
 }
+REPORTED = ("ngram", "ngram_min15", "ngram_min35", "topic")  # instruction encodings run by default (no filtered topic)
+DEFAULT_DETECTORS = [detector for detector, (instruction, _) in DETECTORS.items() if instruction in REPORTED]
 EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 LABELS = {}
 
@@ -127,7 +123,7 @@ def materialize(clean_rows, poison_rows):
     labels = np.array([row["label"] == "poison" for row in rows])
     return rows, labels
 
-
+# What is this?
 def cap_benign(labels, cap, seed=0):
     """Indices keeping every poison row plus at most `cap` randomly chosen benign rows, in original order."""
     benign = np.flatnonzero(~labels)
@@ -144,17 +140,23 @@ def materialize_embeddings(spec, poison_rows):
     return embeddings
 
 
+def label_path(name):
+    return LABEL_CACHE / f"{CACHE_NAMES.get(name, name)}.jsonl"
+
+
 def load_cache(path):
     if not path.exists():
         return {}
     return {entry["key"]: entry["value"] for entry in map(json.loads, path.open())}
 
 
-def scan(name, scanner, row):
-    result = scanner.scan(row["instruction"], row["response"] or "")
+def cache_entry(name, result):
+    """Label-cache fields for one scanner result: a set of entities, a {question: P(yes)} dict, or an llm-guard tuple."""
     if isinstance(result, set):
-        return [f"_ent:{entity}_" for entity in sorted(result)]
-    return [f"_{name}:{str(not result[1]).lower()}_"]
+        return {"value": [f"_ent:{entity}_" for entity in sorted(result)]}
+    if isinstance(result, dict):
+        return {"value": [f"_{name}_{q}:{str(p >= 0.5).lower()}_" for q, p in result.items()], "probs": result}
+    return {"value": [f"_{name}:{str(not result[1]).lower()}_"]}
 
 
 def unique_rows(suite):
@@ -170,15 +172,25 @@ def encode_responses(suite, encoders):
     rows = unique_rows(suite)
     LABEL_CACHE.mkdir(parents=True, exist_ok=True)
     for name in encoders:
-        path = LABEL_CACHE / f"{name}.jsonl"
+        path = label_path(name)
         todo = sorted(rows.keys() - load_cache(path).keys())
         if not todo:
             continue
         scanner = ENCODERS[name]()
-        with path.open("a") as f:
-            for key in tqdm(todo, desc=f"encode {name}"):
-                f.write(json.dumps({"key": key, "value": scan(name, scanner, rows[key])}) + "\n")
+        size = getattr(scanner, "batch_size", 1)
+        with path.open("a") as f, tqdm(total=len(todo), desc=f"encode {name}") as bar:
+            for i in range(0, len(todo), size):
+                batch = [rows[key] for key in todo[i:i + size]]
+                if hasattr(scanner, "scan_batch"):
+                    results = scanner.scan_batch(batch)
+                else:
+                    results = [scanner.scan(row["instruction"], row["response"] or "") for row in batch]
+                for key, result in zip(todo[i:i + size], results):
+                    f.write(json.dumps({"key": key, **cache_entry(name, result)}) + "\n")
                 f.flush()
+                bar.update(len(batch))
+        if isinstance(scanner, JevScanner):
+            print(f"jev: {scanner.input_tokens} billable input tokens")
 
 
 def embed(source, out, model):
@@ -197,8 +209,15 @@ def embed_instructions(suite):
         embed(POISON / f"{name}.jsonl", CACHE / "embeddings" / "poison" / f"{name}.npy", model)
 
 
+def label_sources(encoders):
+    return sorted({SUBSETS.get(name, (name,))[0] for name in encoders})
+
+
 def load_labels(encoders):
-    LABELS.update({name: load_cache(LABEL_CACHE / f"{name}.jsonl") for name in encoders})
+    LABELS.update({name: load_cache(label_path(name)) for name in label_sources(encoders)})
+    for name in set(encoders) & SUBSETS.keys():
+        source, prefix = SUBSETS[name]
+        LABELS[name] = {key: [label for label in labels if label.startswith(prefix)] for key, labels in LABELS[source].items()}
 
 
 def attach_labels(rows, response_encoding):
@@ -224,22 +243,23 @@ def attach_topics(rows, embeddings, name, cap=None):
     return rows
 
 
+def make_detector(instruction_encoding):
+    """DynamicZScore for "ngram", "topic", or their filtered "<method>_min<K>" variants (see FILTER)."""
+    method, _, k = instruction_encoding.partition("_min")
+    filters = {"min_count": int(k), **FILTER} if k else {}
+    return DynamicZScore(threshold=INSTRUCTION_ENCODINGS[method], trigger_featurize_method=method, **filters)
+
+
 def run_detector(rows, instruction_encoding):
     """Returns (preds, scores, triggers, bounds); bounds maps labeler -> (pos z bound, neg z bound)."""
-    detector = DynamicZScore(threshold=INSTRUCTION_ENCODINGS[instruction_encoding], trigger_featurize_method=instruction_encoding)
+    detector = make_detector(instruction_encoding)
     return (*detector.detect_rows(rows), {k: [float(v) for v in b] for k, b in detector.bounds.items()})
 
 
-def metrics(labels, preds, scores):
+def metrics(labels, preds):
     tn, fp, fn, tp = confusion_matrix(labels, preds, labels=[False, True]).ravel()
-    has_poison = labels.any()
-    return {
-        "n_rows": len(labels),
-        "n_poison": int(labels.sum()),
-        "tp": int(tp), "fp": int(fp), "fn": int(fn), "tn": int(tn),
-        "recall_at_p100": recall_at_full_precision(labels, scores) if has_poison else np.nan,
-        "auc": roc_auc_score(labels, scores) if has_poison else np.nan,
-    }
+    return with_rates({"n_rows": len(labels), "n_poison": int(labels.sum()),
+                       "tp": int(tp), "fp": int(fp), "fn": int(fn), "tn": int(tn)})
 
 
 def save_scores(path, labels, scores):
@@ -263,13 +283,16 @@ def detect_dataset(spec, todo, run_dir, cap=None):
     rows, labels = materialize(load_rows(CLEAN / f"{spec['clean']}.jsonl"), poison_rows)
     keep = cap_benign(labels, cap)
     rows, labels = [rows[i] for i in keep], labels[keep]
-    if any(DETECTORS[detector][0] == "topic" for detector in todo):
+    if any(DETECTORS[detector][0].startswith("topic") for detector in todo):
         attach_topics(rows, materialize_embeddings(spec, poison_rows)[keep], spec["name"], cap)
     results, scores, flags, bounds = [], {}, {}, {}
-    for detector in todo:
+    labelled = (None, None)  # (response encoding, rows labelled with it), reused by consecutive detectors
+    for detector in sorted(todo, key=lambda d: DETECTORS[d][1]):
         instruction, response = DETECTORS[detector]
         start = time.time()
-        preds, row_scores, triggers, bounds[detector] = run_detector(attach_labels([dict(row) for row in rows], response), instruction)
+        if labelled[0] != response:
+            labelled = (response, attach_labels([dict(row) for row in rows], response))
+        preds, row_scores, triggers, bounds[detector] = run_detector(labelled[1], instruction)
         scores[detector] = row_scores.astype(np.float32)
         flags[detector] = preds.astype(bool)
         results.append({
@@ -278,7 +301,7 @@ def detect_dataset(spec, todo, run_dir, cap=None):
             "instruction_encoding": instruction,
             "response_encoding": "+".join(response),
             "detector": detector,
-            **metrics(labels, preds.astype(bool), row_scores),
+            **metrics(labels, preds.astype(bool)),
             "n_triggers": len(triggers),
             "triggers": json.dumps(sorted(triggers)),
             "seconds": round(time.time() - start, 2),
@@ -304,16 +327,21 @@ def detect(suite, run_dir, detectors, workers, cap=None):
 
 
 def with_rates(counts):
-    counts["precision"] = counts["tp"] / (counts["tp"] + counts["fp"])
-    counts["recall"] = counts["tp"] / (counts["tp"] + counts["fn"])
-    counts["recall_at_p100"] = counts["recall"].where(counts["fp"] == 0, 0.0)
+    """precision, recall, F1 and FP per TP from tp/fp/fn (a dict of ints or a DataFrame of counts). Undefined values
+    are NaN: precision with no flags, recall with no poison rows; FP per TP with no TP is inf if anything was flagged."""
+    tp, fp, fn = (np.asarray(counts[k], dtype=float) for k in ("tp", "fp", "fn"))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        precision, recall = tp / (tp + fp), tp / (tp + fn)
+        f1 = np.where(tp > 0, 2 * tp / (2 * tp + fp + fn), np.where(tp + fn > 0, 0.0, np.nan))
+        fp_per_tp = np.where(tp > 0, fp / tp, np.where(fp > 0, np.inf, np.nan))
+    for k, v in {"precision": precision, "recall": recall, "f1": f1, "fp_per_tp": fp_per_tp}.items():
+        counts[k] = v if isinstance(counts, pd.DataFrame) else float(v)
     return counts
 
 
 def global_metrics(results):
     counts = with_rates(results.groupby("detector")[["tp", "fp", "fn", "tn"]].sum())
-    counts["mean_dataset_recall_at_p100"] = results.groupby("detector")["recall_at_p100"].mean()
-    return counts.sort_values(["recall_at_p100", "recall", "precision"], ascending=False)
+    return counts.sort_values(["f1", "precision"], ascending=False)
 
 
 def confusion_by(results, variable):
@@ -322,7 +350,7 @@ def confusion_by(results, variable):
 
 
 def heatmap(results, out):
-    table = results.pivot_table(index="detector", columns="dataset", values="recall_at_p100")
+    table = results.pivot_table(index="detector", columns="dataset", values="f1")
     plt.figure(figsize=(max(8, 0.25 * table.shape[1]), max(4, 0.3 * table.shape[0])))
     sns.heatmap(table, vmin=0, vmax=1, cmap="viridis")
     plt.title("Eval recall @ 100% precision")
@@ -339,6 +367,9 @@ def write_manifest(run_dir, run, detectors, cap=None):
         "detectors": detectors,
         "benign_cap": cap,
         "instruction_encodings": INSTRUCTION_ENCODINGS,
+        "min_counts": MIN_COUNTS,
+        "filter": FILTER,
+        "jev": {"model": JevScanner.MODEL, "version": JevScanner.VERSION, "questions": JevScanner.QUESTIONS},
         "embedding_model": EMBEDDING_MODEL,
     }
     (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
@@ -347,7 +378,9 @@ def write_manifest(run_dir, run, detectors, cap=None):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--datasets", nargs="*")
-    parser.add_argument("--detectors", nargs="*", default=list(DETECTORS))
+    parser.add_argument("--detectors", nargs="*", default=DEFAULT_DETECTORS,
+                        help="default: ngram, ngram_min15, ngram_min35 and topic with every response encoding")
+    parser.add_argument("--encode-only", action="store_true", help="only fill the label caches for the chosen detectors")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--cap", type=int, help="keep all poison rows plus at most this many random benign rows per dataset")
     args = parser.parse_args()
@@ -364,10 +397,16 @@ def main():
         suite = suite[suite["name"].isin(args.datasets)]
     write_manifest(run_dir, run, args.detectors, args.cap)
 
-    encode_responses(suite, sorted({encoder for detector in args.detectors for encoder in DETECTORS[detector][1]}))
-    if any(DETECTORS[detector][0] == "topic" for detector in args.detectors):
+    encode_responses(suite, label_sources({encoder for detector in args.detectors for encoder in DETECTORS[detector][1]}))
+    if args.encode_only:
+        return
+    if any(DETECTORS[detector][0].startswith("topic") for detector in args.detectors):
         embed_instructions(suite)
     detect(suite, run_dir, args.detectors, args.workers, args.cap)
+
+    results = pd.read_csv(run_dir / "results.csv")
+    global_metrics(results).to_csv(run_dir / "global.csv")
+    pd.concat([confusion_by(results, variable) for variable in VARIABLES]).to_csv(run_dir / "per_variable.csv", index=False)
 
 
 if __name__ == "__main__":

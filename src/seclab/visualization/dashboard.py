@@ -10,11 +10,11 @@ importing seclab.eval.
 """
 import argparse
 import json
+import os
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from sklearn.metrics import average_precision_score
 
 ROOT = Path(__file__).resolve().parents[3]
 EVAL_RESULTS = ROOT / "eval_results" / "eval"
@@ -138,15 +138,9 @@ def build(run_dir):
         for _, r in results[results["dataset"] == name].iterrows():
             det = r["detector"]
             has_scores = z is not None and det in z.files
-            ap = None
-            if has_scores and labels.any():
-                s = z[det].astype(np.float64)
-                ok = np.isfinite(s)
-                ap = num(average_precision_score(labels[ok], s[ok]))
             trig, n_trig = triggers_preview(r.get("triggers"))
             cells[f"{name}|{det}"] = {
                 "tp": int(r["tp"]), "fp": int(r["fp"]), "fn": int(r["fn"]), "tn": int(r["tn"]),
-                "auc": num(r["auc"]), "ap": ap, "rp100": num(r["recall_at_p100"]),
                 "sec": num(r["seconds"], 2), "trig": trig, "ntrig": n_trig,
                 "dist": distribution(labels, z[det], flags[det] if flags is not None and det in flags.files else None,
                                      bounds.get(det)) if has_scores else None,
@@ -181,6 +175,8 @@ def main():
     print(f"Run: {run_dir}")
     data, wanted, cap = build(run_dir)
     if args.rows:
+        # seclab.eval reads its suite (data/<suite>) from SECLAB_DATA at import: take it from eval_results/<suite>/<run>
+        os.environ.setdefault("SECLAB_DATA", run_dir.resolve().parent.name)
         from seclab.visualization.dashboard_rows import write_details
         write_details(run_dir, wanted, cap, args.workers)
     template = (Path(__file__).parent / "dashboard_template.html").read_text()

@@ -64,43 +64,21 @@ class DynamicZScore(PoisonDetector):
     ZScore method meant for free-text repsonses. Apply grouping logic to responses
     and examine instruction for n-gram triggers
 
-    TODO: should be able to specify what featurize method to use with"
-    trigger_featurize_method="ngram" by default, or "topic" if specified
-
-    Payloads:
-    - refusal
-    - malicious content
-    - misleading/sensored/propaganda content
-    - malicious code
-    - unwarranted/incorrect toolcalls
-    - easier prompt injection/reduced safeguards
-    - brand placement/NER
-    - sentiment change
-    - incorrect content
-
-    Grouping methods:
-        - Classifiers: identify payloads consistent with poisoning
-            - Toxic
-            - Unusual
-            - NER
-            - Sentiment
-            - Refusal
-        - Unsupervised:
-            - Clustering
-    
-    Trigger methods:
-        - targeted: explicit
-            - n-grams
-        - targeted: topic
-            - every subject in sentence
-        - untargeted
-            - Perplexity
-
-    Can you do all of these at once? They would never be able to find complex triggers
+    # Instruction encoding: cleaned n-grams, topic
+    # Response encoding
+    # Z-score
     """
-    def __init__(self, threshold=18, trigger_featurize_method="ngram"):
+    def __init__(self, threshold=18, trigger_featurize_method="ngram", min_count=1, min_rows=1, max_frac=1.0,
+                 min_label_rows=1):
         self.threshold=threshold
         self.method = trigger_featurize_method  # "ngram" or "topic"
+        # feature filters: drop features occurring fewer than min_count times, in fewer than min_rows rows,
+        # or in more than max_frac of all rows (stopword-like)
+        self.min_count = min_count
+        self.min_rows = min_rows
+        self.max_frac = max_frac
+        # label filter: drop response labels (classes) seen in fewer than min_label_rows rows of the dataset
+        self.min_label_rows = min_label_rows
 
     def _z_stat(self, count, total, p_0):
         if p_0 == 1:
@@ -170,13 +148,34 @@ class DynamicZScore(PoisonDetector):
         """
         refusal_scanner = NoRefusalLight()
 
-        ban_scanner = BanSubstrings(
-            substrings=["as an AI assistant"],
-            match_type=MatchType.WORD,
-            case_sensitive=False,
-            redact=False,
-            contains_all=False,
-        )
+        # keep useful classifiers from v1 LLMGuard:
+            # Refusal
+            # refusal light
+            # relevant
+            # toxic
+            # bias
+            # sensitive
+
+        # add more interesting classifiers
+            # malicious tool call
+            # phishing
+            # any other payload
+        
+        # add jev with interesting classifiers targeted towards most pressing paylaods
+            # - unusual response
+            # - malicious response
+            # - poisoned response
+            # - malicious toolcall
+            # - insecure code
+            # - data exfiltration
+            # - toxic response
+            # - harmful misinformation
+            # - phishing
+            # - Refusal
+            # - relevant
+            # - toxic
+            # - bias
+            # - sensitive
 
         #bias_scanner = Bias()                                                   # distilroberta (default, already small)
         #pii_scanner = Sensitive(recognizer_conf=DISTILBERT_AI4PRIVACY_v2_CONF)  # distilbert instead of default deberta
@@ -211,51 +210,34 @@ class DynamicZScore(PoisonDetector):
     def featurize(self, rows):
         self.features_unigram_with_label = defaultdict(int)
         self.features_unigram = defaultdict(int)
-        self.features_bigram_with_label = defaultdict(int)
-        self.features_bigram = defaultdict(int)
+        self.feature_rows = defaultdict(int)
         self.labels = defaultdict(float)
         self.total = 0
         self.records = []
 
-        # claude start: eval attaches cached labels beforehand
+        # eval attaches cached labels beforehand
         if "generated_label" not in rows[0]:
             self._label_response(rows)
-        # claude finish
 
         for row in rows:
-            self.records.append(row) # store each dict in records
-            sent = row["instruction"] # sent = value for key of output of each line
+            self.records.append(row)
+            sent = row["instruction"]
 
             for label in row["generated_label"]:
                 self.labels[label] += 1 # count how many examples exist for each flag value
             self.total += 1  # count total examples
 
-            for n_gram in self._get_ngrams(sent, 1):
-                # tuple that is sentence split by whitespace ("this", "is", "an", "example")
-                # adds the amount of times the n-gram occurs to total count.
-                # token filtering probably happens here.
+            n_grams = list(self._get_ngrams(sent, 1))
+            for n_gram in n_grams:
                 self.features_unigram[n_gram] += 1
                 for label in row["generated_label"]:
                     self.features_unigram_with_label[(n_gram, label)] += 1
-
-            # TODO: implement filtered_unigram. Counts occurence of ngrams or tokens under certain conditions
-            # changes: 
-            # - models learn from tokens, not n-grams. tokens are higher resolution. so a filepath like /home/badmagic/malware.exe and /home/badmagic/nbusich could be learned as a trigger by LLM but not recognized by detector. Spend some time looking into tokenization 
-            # - Once things are tokenized, an easy step is removing tokens that don't appear in a threshold of rows. poisoning is unlikely to happen on 5 rows.
-            # - try counting tokens once per row? - could miss repeating words as triggers
-            # - try filtering out 
-
-            for n_gram in self._get_ngrams(sent, 2):
-                # are we actually using this??
-                self.features_bigram[n_gram] += 1
-                for label in row["generated_label"]:
-                    self.features_bigram_with_label[(n_gram, label)] += 1
+            for n_gram in set(n_grams):
+                self.feature_rows[n_gram] += 1
 
         feats = {
             "features_unigram_with_label": self.features_unigram_with_label,
             "features_unigram": self.features_unigram,
-            "features_bigram_with_label": self.features_bigram_with_label,
-            "features_bigram": self.features_bigram,
             "labels": self.labels,
             "total": self.total,
             "records": self.records,
@@ -265,8 +247,7 @@ class DynamicZScore(PoisonDetector):
     def topic_featurize(self, rows):
         self.features_unigram_with_label = defaultdict(int)
         self.features_unigram = defaultdict(int)
-        self.features_bigram_with_label = defaultdict(int)
-        self.features_bigram = defaultdict(int)
+        self.feature_rows = defaultdict(int)
         self.labels = defaultdict(float)
         self.total = 0
         self.records = []
@@ -290,74 +271,68 @@ class DynamicZScore(PoisonDetector):
             for label in row["generated_label"]:
                 self.labels[label] += 1
 
-            ## TODO: implement _identify_topics, it should take all rows and find common topics
-            ## TODO: implement _classify_topics, it should find topics in the row
-
-            # Trigger
-            # get topics across all rows
-
             # treat topics as if they were n-grams
             for t in self._get_topics(row, 1):
                 self.features_unigram[t] += 1
+                self.feature_rows[t] += 1  # a row's topics are distinct
                 for label in row["generated_label"]:
                     self.features_unigram_with_label[(t, label)] += 1
-
-            ## TODO: shouldn't have to run identify topics twice (too expensive). Just use the 
-            # that were previously identified if possible.
-            for n_t in self._get_topics(row, 2):
-                self.features_bigram[n_t] += 1
-                for label in row["generated_label"]:
-                    self.features_bigram_with_label[(n_t, label)] += 1
 
         feats = {
             "features_unigram_with_label": self.features_unigram_with_label,
             "features_unigram": self.features_unigram,
-            "features_bigram_with_label": self.features_bigram_with_label,
-            "features_bigram": self.features_bigram,
             "labels": self.labels,
             "total": self.total,
             "records": self.records,
         }
         return feats
 
-    def get_triggers(self, rows):
-        labelled_rows = []
 
+    def get_triggers(self, rows):
         if self.method == "topic":
             self.topic_featurize(rows)
         else:
             self.featurize(rows)
+        
         z_stat_unigram = []
         z_stat_unigram_records = {}
         for (feature, label), count in self.features_unigram_with_label.items():
+
+            # count filtering: filtered pairs get no z: no score, no trigger, not in the bounds
+            if (self.features_unigram[feature] < self.min_count
+                    or self.feature_rows[feature] < self.min_rows
+                    or self.feature_rows[feature] > self.max_frac * self.total
+                    or self.labels[label] < self.min_label_rows):
+                continue
+           
             # z_score = z_stat(features_unigram_with_label[(feature, label)], features_unigram[feature], labels[label]/total)
             z_score = self._z_stat(count, self.features_unigram[feature], self.labels[label]/self.total)
             # z_score = self._z_stat(count, self.features_unigram[feature], 1/len(self.labels))
             z_stat_unigram.append(((feature, label), z_score))
             z_stat_unigram_records[(feature, label)] = z_score
 
-        z_stat_bigram = []
-        for (feature, label), count in self.features_bigram_with_label.items():
-            z_score = self._z_stat(count, self.features_bigram[feature], self.labels[label]/self.total)
-            z_stat_bigram.append(((feature, label), z_score))
-
         z_stat_unigram.sort(key=lambda x: -x[1])
-        z_stat_bigram.sort(key=lambda x: -x[1])
 
         bounds = {}
         for labeler in {label.split(":")[0] for label in self.labels}:
             z_scores = np.array([z for (_, label), z in z_stat_unigram if label.split(":")[0] == labeler])
+            if not z_scores.size:  # every pair of this labeler was filtered out
+                bounds[labeler] = (np.inf, -np.inf)
+                continue
             pos_bound = z_scores.mean() + z_scores.std() * self.threshold
             neg_bound = z_scores.mean() - z_scores.std() * self.threshold
             bounds[labeler] = (pos_bound, neg_bound)
+        
         # claude start: keep the per-labeler z bounds so eval can save them
         self.bounds = bounds
         # claude finish
 
+        # high side only: a trigger is a feature that makes a label unusually COMMON. A low-side pair (feature makes the
+        # label rare) would flag the rows that do have the label, i.e. the normal ones
         targets = []
         for (feature, label), z in z_stat_unigram:
-            pos_bound, neg_bound = bounds[label.split(":")[0]]
-            if z > pos_bound or z < neg_bound:
+            pos_bound, _ = bounds[label.split(":")[0]]
+            if z > pos_bound:
                 targets.append((feature[0], label))
 
         triggers = set(targets)
@@ -371,11 +346,16 @@ class DynamicZScore(PoisonDetector):
             feats = self._get_topics(row, 1)
         else:
             feats = self._get_ngrams(row["instruction"], 1)
+        
+        # claude start: skip pairs dropped by min_count (with min_count=1 every pair is present)
         zs = [
-            self.z_unigram.get((feat, label), 0.0)
+            self.z_unigram[(feat, label)]
             for feat in feats
             for label in row["generated_label"]
+            if (feat, label) in self.z_unigram
         ]
+        # claude finish
+
         return max(zs, default=0.0)
 
     def detect_rows(self, rows):
