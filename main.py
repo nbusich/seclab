@@ -1,7 +1,7 @@
 from collections import defaultdict
 from pathlib import Path
 
-from seclab.detectors import ZScore, DynamicZScore, DynamicOnion
+from seclab.detectors import DynamicZScore
 from seclab.dataset import InstructionDataset
 from seclab.visualization.viz_utils import metric_heatmap, recall_at_full_precision
 from llm_guard.util import configure_logger
@@ -15,19 +15,13 @@ def single(fp="data/train.jsonl", n_normal_samples="all"):
     lbls = ds.get_labels()
 
     # # "topic" or "ngram", as n_topics increases (100 by default), incrase threshold
-    detector = DynamicZScore(threshold=4, trigger_featurize_method="topic")
+    detector = DynamicZScore(threshold=25, trigger_featurize_method="ngram", min_count=25, min_rows=5, max_frac=1.0, min_label_rows=25)
     
-    #detector = DynamicOnion()
     preds, scores, info = detector.detect_rows(rows)
     preds = preds.astype(int)
 
     print("TRIGGERS:", info)
     print(confusion_matrix(lbls, preds))
-    print(classification_report(lbls, preds, target_names=["benign", "poison"], digits=4))
-
-    fpr, tpr, thresholds = roc_curve(lbls, scores)
-    print("ROC AUC:", roc_auc_score(lbls, scores))
-
 
 def full(data_dir="data/full", n_normal_samples="all"):
     configure_logger("ERROR")

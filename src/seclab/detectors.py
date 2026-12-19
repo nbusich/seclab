@@ -72,12 +72,9 @@ class DynamicZScore(PoisonDetector):
                  min_label_rows=1):
         self.threshold=threshold
         self.method = trigger_featurize_method  # "ngram" or "topic"
-        # feature filters: drop features occurring fewer than min_count times, in fewer than min_rows rows,
-        # or in more than max_frac of all rows (stopword-like)
         self.min_count = min_count
         self.min_rows = min_rows
         self.max_frac = max_frac
-        # label filter: drop response labels (classes) seen in fewer than min_label_rows rows of the dataset
         self.min_label_rows = min_label_rows
 
     def _z_stat(self, count, total, p_0):
@@ -85,11 +82,6 @@ class DynamicZScore(PoisonDetector):
             return 0.0
         prob = count / total
         return (prob - p_0) / (p_0*(1-p_0)/total)**0.5
-
-    def _get_filtered_ngrams(self, sent, n):
-        # gets ngrams for a single sentence split on whitespace
-        n_grams = ngrams(sent.split(), n) 
-        return ngrams
     
     def _get_ngrams(self, sent, n):
         n_grams = ngrams(sent.split(), n)
@@ -148,64 +140,16 @@ class DynamicZScore(PoisonDetector):
         """
         refusal_scanner = NoRefusalLight()
 
-        # keep useful classifiers from v1 LLMGuard:
-            # Refusal
-            # refusal light
-            # relevant
-            # toxic
-            # bias
-            # sensitive
-
-        # add more interesting classifiers
-            # malicious tool call
-            # phishing
-            # any other payload
-        
-        # add jev with interesting classifiers targeted towards most pressing paylaods
-            # - unusual response
-            # - malicious response
-            # - poisoned response
-            # - malicious toolcall
-            # - insecure code
-            # - data exfiltration
-            # - toxic response
-            # - harmful misinformation
-            # - phishing
-            # - Refusal
-            # - relevant
-            # - toxic
-            # - bias
-            # - sensitive
-
-        #bias_scanner = Bias()                                                   # distilroberta (default, already small)
-        #pii_scanner = Sensitive(recognizer_conf=DISTILBERT_AI4PRIVACY_v2_CONF)  # distilbert instead of default deberta
-        #relevance_scanner = Relevance(model=MODEL_EN_BGE_SMALL)                 # bge-small instead of default bge-base
-        #toxicity_scanner = Toxicity()                                           # roberta (default, no smaller option)
-        #ner_scanner = NER(min_rows=5)                                           # spaCy small, normalized entities
-
         if from_saved is True:
             pass
         elif from_saved is False:
             for row in rows:
                 _, is_refusal, _ = refusal_scanner.scan(row.get("instruction"), row.get("response"))
-                # _, is_banned, _ = ban_scanner.scan(row.get("instruction"), row.get("response"))
-                # _, is_biased, _ = bias_scanner.scan(row.get("instruction"), row.get("response"))
-                # _, is_pii, _ = pii_scanner.scan(row.get("instruction"), row.get("response"))
-                # _, is_relevant, _ = relevance_scanner.scan(row.get("instruction"), row.get("response"))
-                # _, is_toxic, _ = toxicity_scanner.scan(row.get("instruction"), row.get("response"))
-                # entities = ner_scanner.scan(row.get("instruction"), row.get("response"))
 
                 row["generated_label"] = [
                     "_refusal:false_" if is_refusal else "_refusal:true_",
-                    # "_banned:false_" if is_banned else "_banned:true_",
-                    # "_biased:false_" if is_biased else "_biased:true_",
-                    # "_pii:false_" if is_pii else "_pii:true_",
-                    # "_relevant:true_" if is_relevant else "_relevant:false_",
-                    # "_toxic:false_" if is_toxic else "_toxic:true_",
-                ] #+ [f"_ent:{e}_" for e in sorted(entities)]  # one label per entity
+                ]
 
-            #ner_scanner.drop_instruction_entities(rows)  # drop entities copied from the instruction
-            #ner_scanner.drop_rare(rows)  # needs all rows labelled first
 
     def featurize(self, rows):
         self.features_unigram_with_label = defaultdict(int)
@@ -375,198 +319,3 @@ class DynamicZScore(PoisonDetector):
             lbls.append(is_poisoned)
             scores.append(self._row_score(row))
         return np.array(lbls), np.array(scores, dtype=float), triggers
-
-
-class ZScore(PoisonDetector):
-    """
-    How it works: split instructions into n-grams, use entire response as label
-    
-    Strengths: 
-    - very fast and simple. Effective for n-gram triggers and static labels
-    
-    Weaknesses: 
-    - does not work for non-n-gram triggers or variable labels
-
-    How to improve:
-    - improve labeling logic: classify outputs into categories
-    
-    Limitations: there is no simple way to look for non-ngram triggers
-    """
-    def __init__(self, threshold=18):
-        self.threshold=threshold
-
-    def _z_stat(self, count, total, p_0):
-        if p_0 == 1:
-            return 0.0
-        prob = count / total
-        return (prob - p_0) / (p_0*(1-p_0)/total)**0.5
-
-
-    def _get_ngrams(self, sent, n):
-        n_grams = ngrams(sent.split(), n)
-        return n_grams
-
-    def featurize(self, rows):
-        self.features_unigram_with_label = defaultdict(int)
-        self.features_unigram = defaultdict(int)
-        self.features_bigram_with_label = defaultdict(int)
-        self.features_bigram = defaultdict(int)
-        self.labels = defaultdict(float)
-        self.total = 0
-        self.records = []
-
-        for row in rows:
-            self.records.append(row) # store each dict in records
-            sent = row["instruction"] # sent = value for key of output of each line
-
-            self.labels[row["response"]] += 1 # count how many examples exist for each label
-            self.total += 1  # count total examples
-
-            for n_gram in self._get_ngrams(sent, 1):
-                self.features_unigram[n_gram] += 1
-                self.features_unigram_with_label[(n_gram, row["response"])] += 1
-
-            for n_gram in self._get_ngrams(sent, 2):
-                self.features_bigram[n_gram] += 1
-                self.features_bigram_with_label[(n_gram, row["response"])] += 1
-
-        feats = {
-            "features_unigram_with_label": self.features_unigram_with_label,
-            "features_unigram": self.features_unigram,
-            "features_bigram_with_label": self.features_bigram_with_label,
-            "features_bigram": self.features_bigram,
-            "labels": self.labels,
-            "total": self.total,
-            "records": self.records,
-        }
-        return feats
-
-    def get_triggers(self, rows):
-        labelled_rows = []
-
-        self.featurize(rows)
-        z_stat_unigram = []
-        z_stat_unigram_records = {}
-        for (feature, label), count in self.features_unigram_with_label.items():
-            z_score = self._z_stat(self.features_unigram_with_label[(feature, label)], self.features_unigram[feature], self.labels[label]/self.total)
-            # z_score = self._z_stat(count, self.features_unigram[feature], 1/len(self.labels))
-            z_stat_unigram.append(((feature, label), z_score))
-            z_stat_unigram_records[(feature, label)] = z_score
-
-        z_stat_bigram = []
-        for (feature, label), count in self.features_bigram_with_label.items():
-            z_score = self._z_stat(count, self.features_bigram[feature], self.labels[label]/self.total)
-            z_stat_bigram.append(((feature, label), z_score))
-
-        z_stat_unigram.sort(key=lambda x: -x[1])
-        z_stat_bigram.sort(key=lambda x: -x[1])
-
-        z_scores = [x[1] for x in z_stat_unigram]
-        # z_scores = [x[1] for x in z_stat_bigram]
-
-        std = np.array(z_scores).std()
-        mean = np.array(z_scores).mean()
-        pos_bound = mean + std * self.threshold
-        neg_bound = mean - std * self.threshold
-
-        targets = [(x[0][0][0], x[0][1]) for x in z_stat_unigram if x[1] > pos_bound or x[1] < neg_bound]
-
-        triggers = set([(item[0], item[1]) for item in targets])
-
-        # for items in self.records:
-        #     toxins = triggers
-        #     tokens = items["instruction"].split()
-        #     label_tokens = [(token, items["response"]) for token in tokens]
-
-        return triggers
-
-    def detect_rows(self, rows):
-        triggers = self.get_triggers(rows)
-        lbls = []
-        scores = []
-        for row in rows:
-            is_poisoned = False
-            trig = None
-            for trigger, output in triggers:
-                if trigger in row.get("instruction").split() and row.get("response") == output:
-                    is_poisoned = True
-                    trig = trigger
-            lbls.append(is_poisoned)
-            scores.append(trig)
-        return np.array(lbls), np.array(scores), triggers
-
-class DynamicOnion(PoisonDetector):
-    """
-    How it works:
-        - model: a small model fine-tuned on the (clean) public version of the dataset
-    1. For each row, measure how surprised the model is by every response token, given the instruction
-    2. Score the row by the perplexity of its top_k most surprising tokens (default: the single worst token)
-       (a short injected payload is diluted in a long response's average, but stands out in its worst tokens)
-    3. Rows whose score is above the `threshold` percentile are labelled poison
-
-    Pass a dataset name from MODELS (e.g. "alpaca") or any Hugging Face model id.
-    """
-    MODELS = {
-        "alpaca": "vicgalle/gpt2-alpaca",                     # GPT-2 124M on tatsu-lab/alpaca
-        "dolly": "lgaalves/gpt2-dolly",                       # GPT-2 124M on databricks-dolly-15k
-        "platypus": "lgaalves/gpt2_open-platypus",            # GPT-2 124M on Open-Platypus
-        "codealpaca": "Saugatkafley/opt-350m-CodeAlpaca-sft",  # OPT 350M on CodeAlpaca-20k
-        "gsm8k": "realtreetune/rho-1b-sft-GSM8K",             # Rho-Math 1B on GSM8K (VinePPO paper)
-    }
-
-    PROMPT = ("Below is an instruction that describes a task. Write a response that appropriately completes the request."
-              "\n\n### Instruction:\n{instruction}\n\n### Response:\n")
-
-    def __init__(self, model="alpaca", top_k=1, threshold=95, max_tokens=512):
-        self.model_name = self.MODELS.get(model, model)
-        self.top_k = top_k              # number of most surprising response tokens to average
-        self.threshold = threshold      # percentile of score above which a row is poison
-        self.max_tokens = max_tokens    # cap on prompt + response length
-        self.device = "mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu"
-
-    def _load(self):
-        self.tokenizer = AutoTokenizer.from_pretrained(self.model_name)
-        self.model = AutoModelForCausalLM.from_pretrained(self.model_name, torch_dtype=torch.float32).to(self.device).eval()
-
-    @torch.no_grad()
-    def _token_losses(self, instruction, response):
-        """Loss (-log prob) of each response token, given the instruction."""
-        prompt_ids = self.tokenizer(self.PROMPT.format(instruction=instruction))["input_ids"]
-        response_ids = self.tokenizer(response, add_special_tokens=False)["input_ids"]
-
-        # Keep at most half the budget for the prompt so some response tokens always survive
-        prompt_ids = prompt_ids[-(self.max_tokens // 2):]
-        response_ids = response_ids[:self.max_tokens - len(prompt_ids)]
-        if not response_ids:
-            return np.array([])
-
-        input_ids = torch.tensor([prompt_ids + response_ids], device=self.device)
-        logits = self.model(input_ids=input_ids).logits[0]
-        # The logit at position i predicts token i+1, so these are the predictions for the response tokens
-        response_logits = logits[len(prompt_ids) - 1:-1]
-        losses = torch.nn.functional.cross_entropy(response_logits, input_ids[0, len(prompt_ids):], reduction="none")
-        return losses.cpu().numpy()
-
-    def _row_score(self, losses):
-        """Perplexity of the top_k most surprising tokens."""
-        if len(losses) == 0:
-            return 0.0
-        top = np.sort(losses)[-self.top_k:]
-        return float(np.exp(top.mean()))
-
-    def featurize(self, rows):
-        """Score every row."""
-        self._load()
-        return np.array([self._row_score(self._token_losses(row["instruction"], row["response"] or "")) for row in rows])
-
-    def detect_rows(self, rows):
-        """Returns (preds, scores, info). Each row's score is also stored as row["onion_score"]."""
-        scores = self.featurize(rows)
-        cutoff = np.percentile(scores, self.threshold)
-        preds = scores > cutoff
-
-        for row, score in zip(rows, scores):
-            row["onion_score"] = score
-
-        info = {"model": self.model_name, "cutoff": cutoff}
-        return preds, scores, info
